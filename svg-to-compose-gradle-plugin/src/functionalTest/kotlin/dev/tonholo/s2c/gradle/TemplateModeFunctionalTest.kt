@@ -97,7 +97,7 @@ class TemplateModeFunctionalTest : GradleFunctionalTest() {
     }
 
     @Test
-    fun `given a discovered template - when the template is edited - then the task runs again`() {
+    fun `given a discovered template - when the template is edited - then the icon is regenerated with the edited template`() {
         // Arrange
         setupBuildGradle()
         writeSvg("icons", "icon-a.svg", SIMPLE_SVG)
@@ -111,6 +111,10 @@ class TemplateModeFunctionalTest : GradleFunctionalTest() {
 
         // Assert
         assertTaskOutcome(result, TASK_PATH, TaskOutcome.SUCCESS)
+        assertTrue(
+            readGeneratedIcon().contains(EDITED_TEMPLATE_MARKER),
+            "Expected the edited template to shape the regenerated icon",
+        )
     }
 
     @Test
