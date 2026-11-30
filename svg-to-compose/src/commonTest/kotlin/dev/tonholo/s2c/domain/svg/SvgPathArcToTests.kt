@@ -190,6 +190,30 @@ class SvgPathArcToTests : BaseSvgTest() {
     }
 
     @Test
+    @Burst
+    fun `given arc with numbers not separated by whitespace - when parsed - then every argument is read`(
+        command: Char = burstValues('A', 'a'),
+        arc: ArcWithoutWhitespace,
+    ) {
+        // Arrange
+        val path = SvgPathNode(
+            parent = root,
+            attributes = mutableMapOf(
+                "d" to "M0 0 ${command}${arc.arguments}",
+            ),
+        )
+        // Act
+        val node = with(logger) { path.asNode(minified = false) } as ImageVectorNode.Path
+        val nodes = node.wrapper.nodes
+        // Assert
+        assertEquals(expected = 2, actual = nodes.size)
+        val arcTo = nodes[1]
+        assertIs<PathNodes.ArcTo>(arcTo)
+        assertEquals(expected = command.isLowerCase(), actual = arcTo.isRelative)
+        assertEquals(expected = arc.expected, actual = arcTo.toParsedArc())
+    }
+
+    @Test
     fun `ensure materialize generates arcTo instruction properly`() {
         // Arrange
         val nonRelative = ArcParams(
@@ -476,6 +500,69 @@ class SvgPathArcToTests : BaseSvgTest() {
         val x: Double,
         val y: Double,
     )
+
+    enum class ArcWithoutWhitespace(val arguments: String, val expected: ParsedArc) {
+        AdjacentDotAfterDecimal(
+            arguments = "5 1.5.5 01 20 20",
+            expected = ParsedArc(
+                a = 5.0,
+                b = 1.5,
+                theta = 0.5,
+                isMoreThanHalf = false,
+                isPositiveArc = true,
+                x = 20.0,
+                y = 20.0,
+            ),
+        ),
+        DotAndMinusAfterDecimal(
+            arguments = "5.5.5-30 0 1 20 20",
+            expected = ParsedArc(
+                a = 5.5,
+                b = 0.5,
+                theta = -30.0,
+                isMoreThanHalf = false,
+                isPositiveArc = true,
+                x = 20.0,
+                y = 20.0,
+            ),
+        ),
+        LeadingDotNumbers(
+            arguments = ".5.5.5 0 1 20 20",
+            expected = ParsedArc(
+                a = 0.5,
+                b = 0.5,
+                theta = 0.5,
+                isMoreThanHalf = false,
+                isPositiveArc = true,
+                x = 20.0,
+                y = 20.0,
+            ),
+        ),
+        ExponentSigns(
+            arguments = "1e-5 1E-5 0 0 1 20 20",
+            expected = ParsedArc(
+                a = 1e-5,
+                b = 1e-5,
+                theta = 0.0,
+                isMoreThanHalf = false,
+                isPositiveArc = true,
+                x = 20.0,
+                y = 20.0,
+            ),
+        ),
+        MinusAfterExponent(
+            arguments = "1e-5 1E-5-30 01 20 20",
+            expected = ParsedArc(
+                a = 1e-5,
+                b = 1e-5,
+                theta = -30.0,
+                isMoreThanHalf = false,
+                isPositiveArc = true,
+                x = 20.0,
+                y = 20.0,
+            ),
+        ),
+    }
 
     private fun flagsAndEndpoint(
         isMoreThanHalf: Boolean,
