@@ -18,7 +18,7 @@ fn_run_detekt() {
     echo "Running $TYPE detekt check..."
     GRADLE_TASK="detekt"
     if [ "$TYPE" = "library" ]; then
-        GRADLE_TASK="detektMetadataCommonMain"
+        GRADLE_TASK=":svg-to-compose:detekt"
     fi
     OUTPUT_FILE=$(fn_create_output_file "$TYPE")
 
