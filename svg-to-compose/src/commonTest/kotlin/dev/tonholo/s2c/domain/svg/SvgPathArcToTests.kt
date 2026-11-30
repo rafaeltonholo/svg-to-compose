@@ -151,7 +151,7 @@ class SvgPathArcToTests : BaseSvgTest() {
     }
 
     @Test
-    fun `given absolute arcs with no space after flags - when parsed - then every arc keeps all parameters`() {
+    fun `given absolute arcs with no space after flags - when parsed - then every arc keeps its flags and endpoint`() {
         // Arrange
         val path = SvgPathNode(
             parent = root,
@@ -167,15 +167,26 @@ class SvgPathArcToTests : BaseSvgTest() {
                     "A20 60 45 0 1 30 20",
             ),
         )
+        val expected = listOf(
+            flagsAndEndpoint(isMoreThanHalf = false, isPositiveArc = true, x = 30.0),
+            flagsAndEndpoint(isMoreThanHalf = false, isPositiveArc = true, x = -30.0),
+            flagsAndEndpoint(isMoreThanHalf = false, isPositiveArc = true, x = -0.3),
+            flagsAndEndpoint(isMoreThanHalf = true, isPositiveArc = false, x = -0.3),
+            flagsAndEndpoint(isMoreThanHalf = true, isPositiveArc = true, x = -0.3),
+            flagsAndEndpoint(isMoreThanHalf = false, isPositiveArc = true, x = 0.3),
+            flagsAndEndpoint(isMoreThanHalf = false, isPositiveArc = true, x = 0.0),
+            flagsAndEndpoint(isMoreThanHalf = true, isPositiveArc = true, x = 0.0),
+            flagsAndEndpoint(isMoreThanHalf = false, isPositiveArc = true, x = 30.0),
+        )
         // Act
         val node = with(logger) { path.asNode(minified = true) } as ImageVectorNode.Path
-        val nodes = node.wrapper.nodes
         // Assert
-        assertEquals(expected = 9, actual = nodes.size)
-        assertEquals(expected = 9, actual = nodes.filterIsInstance<PathNodes.ArcTo>().size)
-
-        val parameterCount = nodes.map { it.buildParameters().size }.toSet()
-        assertEquals(expected = 1, actual = parameterCount.size)
+        val actual = node.wrapper.nodes.map { arcTo ->
+            assertIs<PathNodes.ArcTo>(arcTo)
+            assertFalse(arcTo.isRelative)
+            arcTo.toParsedArc()
+        }
+        assertEquals(expected, actual)
     }
 
     @Test
@@ -455,4 +466,38 @@ class SvgPathArcToTests : BaseSvgTest() {
             )
         }
     }
+
+    data class ParsedArc(
+        val a: Double,
+        val b: Double,
+        val theta: Double,
+        val isMoreThanHalf: Boolean,
+        val isPositiveArc: Boolean,
+        val x: Double,
+        val y: Double,
+    )
+
+    private fun flagsAndEndpoint(
+        isMoreThanHalf: Boolean,
+        isPositiveArc: Boolean,
+        x: Double,
+    ) = ParsedArc(
+        a = 20.0,
+        b = 60.0,
+        theta = 45.0,
+        isMoreThanHalf = isMoreThanHalf,
+        isPositiveArc = isPositiveArc,
+        x = x,
+        y = 20.0,
+    )
+
+    private fun PathNodes.ArcTo.toParsedArc() = ParsedArc(
+        a = a,
+        b = b,
+        theta = theta,
+        isMoreThanHalf = isMoreThanHalf,
+        isPositiveArc = isPositiveArc,
+        x = x,
+        y = y,
+    )
 }
