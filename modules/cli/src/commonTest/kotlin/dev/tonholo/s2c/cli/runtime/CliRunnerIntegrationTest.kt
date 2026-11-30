@@ -36,6 +36,9 @@ class CliRunnerIntegrationTest {
         harness.createDirectory(path = "/output")
     }
 
+    private fun TestScope.emptyIconDirectoryHarness(): CliIntegrationHarness =
+        harness().also { harness -> harness.createDirectory(path = "/icons") }
+
     private suspend fun CliIntegrationHarness.runBatch(
         outputFormat: OutputFormat = OutputFormat.Text,
         noTui: Boolean = false,
@@ -276,7 +279,7 @@ class CliRunnerIntegrationTest {
     fun `given a directory with no icons - when run - then it fails with a file not found error`() =
         runTest {
             // Arrange
-            val harness = harness()
+            val harness = emptyIconDirectoryHarness()
 
             // Act
             val error = harness.runBatch()
@@ -290,7 +293,7 @@ class CliRunnerIntegrationTest {
     fun `given a directory with no icons - when run - then no file lines are printed`() =
         runTest {
             // Arrange
-            val harness = harness()
+            val harness = emptyIconDirectoryHarness()
 
             // Act
             harness.runBatch()
@@ -306,7 +309,7 @@ class CliRunnerIntegrationTest {
     fun `given a directory with no icons - when run - then no error report is written`() =
         runTest {
             // Arrange
-            val harness = harness()
+            val harness = emptyIconDirectoryHarness()
 
             // Act
             harness.runBatch()
