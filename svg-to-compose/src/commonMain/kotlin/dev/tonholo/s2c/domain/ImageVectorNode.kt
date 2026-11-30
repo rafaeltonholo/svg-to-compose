@@ -409,17 +409,16 @@ private fun normalizePath(path: String): String {
 
         val isNotENotation = char.lowercaseChar() != 'e'
         val isNotClosingCommand = (char.isLetter() && char.lowercaseChar() != PathCommand.Close.value)
-        val isNegativeSignSeparator = (lastChar.isDigit() && char == '-')
-        val reachMaximumDotNumbers = dotCount == 2
+        val isNumberSeparator = char.separatesNumber(lastChar, dotCount)
 
         char.toPathCommand()?.let {
             command = it
         }
-        arcCommandPosition = calculateArcCommandPosition(
-            command,
+        arcCommandPosition = command.calculateArcCommandPosition(
             position = arcCommandPosition,
             current = char,
             lastChar = lastChar,
+            isNumberSeparator = isNumberSeparator,
         )
         val isSweepFlagWithNoSpace = arcCommandPosition == PathCommand.ARC_TO_SWEEP_FLAG_POSITION &&
             lastChar.isDigit() &&
@@ -429,7 +428,7 @@ private fun normalizePath(path: String): String {
             .trimWhitespaceBeforeClose(lastChar, current = char)
             .append(
                 when {
-                    isNotENotation && (isNotClosingCommand || isNegativeSignSeparator || reachMaximumDotNumbers) -> {
+                    isNotENotation && (isNotClosingCommand || isNumberSeparator) -> {
                         dotCount = resetDotCount(current = char)
                         " $char"
                     }
@@ -455,13 +454,16 @@ private fun Char.isArcToCommand(): Boolean = equals(PathCommand.ArcTo.value, ign
 
 private fun Char.startsNumber(): Boolean = isDigit() || this == '-' || this == '.'
 
-private fun calculateArcCommandPosition(
-    command: PathCommand,
+private fun Char.separatesNumber(lastChar: Char, dotCount: Int): Boolean =
+    (lastChar.isDigit() && this == '-') || dotCount == 2
+
+private fun PathCommand.calculateArcCommandPosition(
     position: Int,
     current: Char,
     lastChar: Char,
+    isNumberSeparator: Boolean,
 ): Int = when {
-    command != PathCommand.ArcTo -> -1
+    this != PathCommand.ArcTo -> -1
 
     lastChar.isArcToCommand() || current.isArcToCommand() -> 0
 
@@ -469,6 +471,8 @@ private fun calculateArcCommandPosition(
         lastChar.isDigit() -> position + 1
 
     lastChar.isWhitespace() && current.startsNumber() -> position + 1
+
+    isNumberSeparator -> position + 1
 
     else -> position
 }
