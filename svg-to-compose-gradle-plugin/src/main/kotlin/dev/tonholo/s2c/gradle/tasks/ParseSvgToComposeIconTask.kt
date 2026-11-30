@@ -478,25 +478,34 @@ internal abstract class ParseSvgToComposeIconTask @Inject constructor(
     }
 
     private fun iconOutputDirectories(configuration: ProcessorConfiguration): Set<File> {
+        val root = configuration.origin.get().asFile.toOkioPath()
+        val recursive = configuration.recursive.get()
+        return firstIconOfEachFolder(configuration)
+            .map { icon -> buildOutput(configuration, recursive, icon, root).toFile() }
+            .toSet()
+    }
+
+    private fun firstIconOfEachFolder(configuration: ProcessorConfiguration): Collection<Path> {
         val origin = configuration.origin.get().asFile
         val root = origin.toOkioPath()
         val recursive = configuration.recursive.get()
         val iconConfiguration = configuration.iconConfiguration.get()
-        return origin.walkTopDown()
+        val firstIconByFolder = mutableMapOf<File, Path>()
+        origin.walkTopDown()
             .maxDepth(if (recursive) Int.MAX_VALUE else 1)
-            .filter { it.isFile }
-            .map { it.toOkioPath() }
-            .filter { path ->
-                path.isEligibleForProcessing(
+            .filter { file -> file.parentFile !in firstIconByFolder && file.isFile }
+            .forEach { file ->
+                val path = file.toOkioPath()
+                val isIcon = path.isEligibleForProcessing(
                     root = root,
                     recursive = recursive,
                     maxDepth = configuration.maxDepth.orNull,
                     exclude = iconConfiguration.exclude.orNull,
                     excludeDir = iconConfiguration.excludeDir.orNull,
                 )
+                if (isIcon) firstIconByFolder[file.parentFile] = path
             }
-            .map { path -> buildOutput(configuration, recursive, path, root).toFile() }
-            .toSet()
+        return firstIconByFolder.values
     }
 
     private fun buildDestinationPackage(
