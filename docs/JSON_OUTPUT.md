@@ -40,6 +40,12 @@ Files are processed one at a time by default. With `--parallel`, several files
 are converted at the same time, so the events of different files can be
 interleaved. Use the `file` field to group them.
 
+The `file` field holds only the file name, not its directory. With
+`--recursive`, two files in different folders can share a name, such as
+`filled/add.svg` and `outlined/add.svg`. Both show up as `add.svg`, so in a
+parallel run their events cannot be told apart. Grouping by `file` is only
+safe when every file name in the run is unique.
+
 ## Events
 
 ### `start`
