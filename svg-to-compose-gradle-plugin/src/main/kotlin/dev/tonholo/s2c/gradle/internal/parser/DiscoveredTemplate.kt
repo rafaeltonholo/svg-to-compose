@@ -6,9 +6,7 @@ import org.gradle.api.tasks.PathSensitivity
 import java.io.File
 
 /**
- * Task input for a template found by auto-discovery. Each instance is registered under
- * the output folder that uses it, so the location is part of the input key and only
- * the [file] content needs tracking.
+ * Task input for a template found by auto-discovery.
  *
  * @property file The discovered `s2c.template.toml` file.
  */

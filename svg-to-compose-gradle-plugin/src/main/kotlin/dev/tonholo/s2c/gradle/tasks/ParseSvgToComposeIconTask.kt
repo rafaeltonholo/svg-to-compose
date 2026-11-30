@@ -103,8 +103,8 @@ internal abstract class ParseSvgToComposeIconTask @Inject constructor(
         get() = configurations.map { it.name }.sorted()
 
     /**
-     * Templates found by auto-discovery, keyed by configuration name and the icon output
-     * folder that uses them, relative to the configuration output folder.
+     * Templates found by auto-discovery, keyed by configuration name and the template
+     * folder, relative to the configuration output folder.
      */
     @get:Nested
     internal val discoveredTemplates: Map<String, DiscoveredTemplate>
@@ -468,12 +468,13 @@ internal abstract class ParseSvgToComposeIconTask @Inject constructor(
         configuration: ProcessorConfiguration,
     ): List<Pair<String, DiscoveredTemplate>> {
         val configurationOutput = requireNotNull(outputDirectories[configuration.name])
-        return iconOutputDirectories(configuration).mapNotNull { outputDirectory ->
-            findDiscoveredTemplate(outputDirectory)?.let { template ->
-                val relativeOutput = outputDirectory.relativeTo(configurationOutput).invariantSeparatorsPath
-                "${configuration.name}/$relativeOutput".trimEnd('/') to DiscoveredTemplate(file = template)
+        return iconOutputDirectories(configuration)
+            .mapNotNull(::findDiscoveredTemplate)
+            .distinct()
+            .map { template ->
+                val templateFolder = template.parentFile.relativeTo(configurationOutput).invariantSeparatorsPath
+                "${configuration.name}/$templateFolder".trimEnd('/') to DiscoveredTemplate(file = template)
             }
-        }
     }
 
     private fun iconOutputDirectories(configuration: ProcessorConfiguration): Set<File> {
