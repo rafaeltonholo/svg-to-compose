@@ -224,6 +224,26 @@ class TemplateModeFunctionalTest : GradleFunctionalTest() {
     }
 
     @Test
+    fun `given a recursive persistent configuration with a child template - when nothing changes - then the task is up to date`() {
+        // Arrange
+        setupPersistentBuildGradle(
+            persistentConfiguration(name = "icons", iconsDir = "icons", destinationPackage = PACKAGE, recursive = true),
+        )
+        writeSvg("icons", "icon-a.svg", SIMPLE_SVG)
+        writeSvg("icons/$CHILD_FOLDER", "icon-a.svg", SIMPLE_SVG)
+        writeTemplate(templateFile = persistentTemplateFile(destinationPackage = PACKAGE), marker = TEMPLATE_MARKER)
+        val childTemplate = persistentTemplateFile(destinationPackage = PACKAGE, subFolder = CHILD_FOLDER)
+        writeTemplate(templateFile = childTemplate, marker = SECOND_TEMPLATE_MARKER)
+        runGradle(TASK_NAME)
+
+        // Act
+        val result = runGradle(TASK_NAME)
+
+        // Assert
+        assertTaskOutcome(result, TASK_PATH, TaskOutcome.UP_TO_DATE)
+    }
+
+    @Test
     fun `given two persistent configurations with their own templates - when the template contents are swapped - then each icon uses its new template`() {
         // Arrange
         setupPersistentBuildGradle(
