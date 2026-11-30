@@ -3,6 +3,7 @@ package dev.tonholo.s2c.gradle
 import dev.tonholo.s2c.gradle.common.GradleFunctionalTest
 import org.gradle.testkit.runner.TaskOutcome
 import org.junit.jupiter.api.Test
+import java.io.File
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
@@ -22,6 +23,8 @@ class TemplateModeFunctionalTest : GradleFunctionalTest() {
         private const val PACKAGE = "dev.tonholo.s2c.test.template"
         private const val TEMPLATE_MARKER = "TemplateDiscoveryMarker"
         private const val EDITED_TEMPLATE_MARKER = "EditedTemplateDiscoveryMarker"
+        private const val CHILD_FOLDER = "child"
+        private const val TEMPLATE_FILE_NAME = "s2c.template.toml"
 
         // language=svg
         private val SIMPLE_SVG = """
@@ -30,9 +33,11 @@ class TemplateModeFunctionalTest : GradleFunctionalTest() {
             </svg>
         """.trimIndent()
 
-        private val TEMPLATE_TOML = """
+        private val TEMPLATE_TOML = templateToml(marker = TEMPLATE_MARKER)
+
+        private fun templateToml(marker: String): String = """
             [templates]
-            icon_template = "val ${'$'}{icon:property_name}: ImageVector = $TEMPLATE_MARKER()"
+            icon_template = "val ${'$'}{icon:property_name}: ImageVector = $marker()"
         """.trimIndent()
     }
 
@@ -64,6 +69,64 @@ class TemplateModeFunctionalTest : GradleFunctionalTest() {
             }
             """.trimIndent(),
         )
+    }
+
+    private fun setupPersistentBuildGradle(vararg configurations: String) {
+        projectDir.resolve("build.gradle.kts").writeText(
+            // language=kotlin
+            """
+            |@file:OptIn(dev.tonholo.s2c.annotations.DelicateSvg2ComposeApi::class)
+            |plugins {
+            |    kotlin("multiplatform")
+            |    id("dev.tonholo.s2c")
+            |}
+            |repositories {
+            |    mavenCentral()
+            |}
+            |kotlin {
+            |    jvm()
+            |}
+            |svgToCompose {
+            |    processor {
+            |${configurations.joinToString(separator = "\n")}
+            |    }
+            |}
+            """.trimMargin(),
+        )
+    }
+
+    private fun persistentConfiguration(
+        name: String,
+        iconsDir: String,
+        destinationPackage: String,
+        recursive: Boolean = false,
+    ): String {
+        val recursiveCall = if (recursive) "recursive()" else ""
+        return """
+        |        val $name by creating {
+        |            from(layout.projectDirectory.dir("$iconsDir"))
+        |            destinationPackage("$destinationPackage")
+        |            $recursiveCall
+        |            icons {
+        |                noPreview()
+        |                persist()
+        |            }
+        |        }
+        """.trimMargin()
+    }
+
+    private fun persistentTemplateFile(destinationPackage: String, subFolder: String = ""): File =
+        generatedSrcDir(destinationPackage).resolve(subFolder).resolve(TEMPLATE_FILE_NAME)
+
+    private fun writeTemplate(templateFile: File, marker: String) {
+        templateFile.parentFile.mkdirs()
+        templateFile.writeText(templateToml(marker = marker))
+    }
+
+    private fun readPersistentIcon(destinationPackage: String, subFolder: String = ""): String {
+        val generated = generatedSrcDir(destinationPackage).resolve(subFolder).resolve("IconA.kt")
+        assertTrue(generated.isFile, "Generated icon does not exist: $generated")
+        return generated.readText()
     }
 
     private fun writeDiscoverableTemplate() {
@@ -132,6 +195,29 @@ class TemplateModeFunctionalTest : GradleFunctionalTest() {
         assertFalse(
             readGeneratedIcon().contains(TEMPLATE_MARKER),
             "Expected the template to be ignored when noTemplate() is configured",
+        )
+    }
+
+    @Test
+    fun `given a recursive persistent configuration with a child template - when the template is edited - then the child icon uses the edited template`() {
+        // Arrange
+        setupPersistentBuildGradle(
+            persistentConfiguration(name = "icons", iconsDir = "icons", destinationPackage = PACKAGE, recursive = true),
+        )
+        writeSvg("icons/$CHILD_FOLDER", "icon-a.svg", SIMPLE_SVG)
+        val childTemplate = persistentTemplateFile(destinationPackage = PACKAGE, subFolder = CHILD_FOLDER)
+        writeTemplate(templateFile = childTemplate, marker = TEMPLATE_MARKER)
+        runGradle(TASK_NAME)
+
+        // Act
+        writeTemplate(templateFile = childTemplate, marker = EDITED_TEMPLATE_MARKER)
+        val result = runGradle(TASK_NAME)
+
+        // Assert
+        assertTaskOutcome(result, TASK_PATH, TaskOutcome.SUCCESS)
+        assertTrue(
+            readPersistentIcon(destinationPackage = PACKAGE, subFolder = CHILD_FOLDER).contains(EDITED_TEMPLATE_MARKER),
+            "Expected the edited child template to shape the regenerated icon",
         )
     }
 }

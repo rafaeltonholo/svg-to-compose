@@ -109,7 +109,8 @@ internal abstract class ParseSvgToComposeIconTask @Inject constructor(
     internal val discoveredTemplateFiles: List<File>
         get() = activeConfigurations
             .filter { it.iconConfiguration.get().templateMode.getOrElse(TemplateMode.Auto) == TemplateMode.Auto }
-            .mapNotNull { outputDirectories[it.name]?.let(::findDiscoveredTemplate) }
+            .flatMap { configuration -> iconOutputDirectories(configuration) }
+            .mapNotNull(::findDiscoveredTemplate)
             .distinct()
 
     @get:Input
@@ -462,6 +463,28 @@ internal abstract class ParseSvgToComposeIconTask @Inject constructor(
                 null
             } ?: output
         }
+
+    private fun iconOutputDirectories(configuration: ProcessorConfiguration): Set<File> {
+        val origin = configuration.origin.get().asFile
+        val root = origin.toOkioPath()
+        val recursive = configuration.recursive.get()
+        val iconConfiguration = configuration.iconConfiguration.get()
+        return origin.walkTopDown()
+            .maxDepth(if (recursive) Int.MAX_VALUE else 1)
+            .filter { it.isFile }
+            .map { it.toOkioPath() }
+            .filter { path ->
+                path.isEligibleForProcessing(
+                    root = root,
+                    recursive = recursive,
+                    maxDepth = configuration.maxDepth.orNull,
+                    exclude = iconConfiguration.exclude.orNull,
+                    excludeDir = iconConfiguration.excludeDir.orNull,
+                )
+            }
+            .map { path -> buildOutput(configuration, recursive, path, root).toFile() }
+            .toSet()
+    }
 
     private fun buildDestinationPackage(
         configuration: ProcessorConfiguration,
