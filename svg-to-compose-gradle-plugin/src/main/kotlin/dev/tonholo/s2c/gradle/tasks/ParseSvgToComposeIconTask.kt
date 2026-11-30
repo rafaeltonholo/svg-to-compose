@@ -176,21 +176,11 @@ internal abstract class ParseSvgToComposeIconTask @Inject constructor(
         try {
             logger.setLogLevel(if (silent) LogLevel.QUIET else logLevel.get())
             val errors = mutableMapOf<Path, Throwable>()
-            val outputFiles = mutableMapOf<Path, Path>()
-
-            activeConfigurations.forEach { configuration ->
-                processConfiguration(
-                    configuration = configuration,
-                    inputChanges = inputChanges,
-                    errors = errors,
-                    outputFiles = outputFiles,
-                    bridgeToken = bridgeToken,
-                )
-            }
-
-            projectLayout.buildDirectory.dir(WORKER_RESULTS_FOLDER).get().asFile.deleteRecursively()
-            updatePersistentOutputRegistry(activeConfigurations, outputFiles, registry)
-            registry.save()
+            processConfigurationsAndSaveRegistry(
+                inputChanges = inputChanges,
+                errors = errors,
+                bridgeToken = bridgeToken,
+            )
 
             if (errors.isNotEmpty()) {
                 throw ExitProgramException(
@@ -203,6 +193,32 @@ internal abstract class ParseSvgToComposeIconTask @Inject constructor(
             SvgToComposeContextProvider.reset()
             S2cWorkerBridge.unregister(bridgeToken)
             processor.dispose()
+        }
+    }
+
+    /**
+     * Processes every active configuration, saving the persistent output registry even when processing fails.
+     */
+    private fun processConfigurationsAndSaveRegistry(
+        inputChanges: InputChanges,
+        errors: MutableMap<Path, Throwable>,
+        bridgeToken: String,
+    ) {
+        val outputFiles = mutableMapOf<Path, Path>()
+        try {
+            activeConfigurations.forEach { configuration ->
+                processConfiguration(
+                    configuration = configuration,
+                    inputChanges = inputChanges,
+                    errors = errors,
+                    outputFiles = outputFiles,
+                    bridgeToken = bridgeToken,
+                )
+            }
+        } finally {
+            projectLayout.buildDirectory.dir(WORKER_RESULTS_FOLDER).get().asFile.deleteRecursively()
+            updatePersistentOutputRegistry(activeConfigurations, outputFiles, registry)
+            registry.save()
         }
     }
 
