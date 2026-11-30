@@ -23,8 +23,10 @@ class TemplateModeFunctionalTest : GradleFunctionalTest() {
         private const val PACKAGE = "dev.tonholo.s2c.test.template"
         private const val TEMPLATE_MARKER = "TemplateDiscoveryMarker"
         private const val EDITED_TEMPLATE_MARKER = "EditedTemplateDiscoveryMarker"
+        private const val SECOND_TEMPLATE_MARKER = "SecondTemplateDiscoveryMarker"
         private const val CHILD_FOLDER = "child"
         private const val TEMPLATE_FILE_NAME = "s2c.template.toml"
+        private const val SECOND_PACKAGE = "dev.tonholo.s2c.test.template.second"
 
         // language=svg
         private val SIMPLE_SVG = """
@@ -218,6 +220,38 @@ class TemplateModeFunctionalTest : GradleFunctionalTest() {
         assertTrue(
             readPersistentIcon(destinationPackage = PACKAGE, subFolder = CHILD_FOLDER).contains(EDITED_TEMPLATE_MARKER),
             "Expected the edited child template to shape the regenerated icon",
+        )
+    }
+
+    @Test
+    fun `given two persistent configurations with their own templates - when the template contents are swapped - then each icon uses its new template`() {
+        // Arrange
+        setupPersistentBuildGradle(
+            persistentConfiguration(name = "first", iconsDir = "icons-first", destinationPackage = PACKAGE),
+            persistentConfiguration(name = "second", iconsDir = "icons-second", destinationPackage = SECOND_PACKAGE),
+        )
+        writeSvg("icons-first", "icon-a.svg", SIMPLE_SVG)
+        writeSvg("icons-second", "icon-a.svg", SIMPLE_SVG)
+        val firstTemplate = persistentTemplateFile(destinationPackage = PACKAGE)
+        val secondTemplate = persistentTemplateFile(destinationPackage = SECOND_PACKAGE)
+        writeTemplate(templateFile = firstTemplate, marker = TEMPLATE_MARKER)
+        writeTemplate(templateFile = secondTemplate, marker = SECOND_TEMPLATE_MARKER)
+        runGradle(TASK_NAME)
+
+        // Act
+        writeTemplate(templateFile = firstTemplate, marker = SECOND_TEMPLATE_MARKER)
+        writeTemplate(templateFile = secondTemplate, marker = TEMPLATE_MARKER)
+        val result = runGradle(TASK_NAME)
+
+        // Assert
+        assertTaskOutcome(result, TASK_PATH, TaskOutcome.SUCCESS)
+        assertTrue(
+            readPersistentIcon(destinationPackage = PACKAGE).contains(SECOND_TEMPLATE_MARKER),
+            "Expected the first configuration to use its swapped template",
+        )
+        assertTrue(
+            readPersistentIcon(destinationPackage = SECOND_PACKAGE).contains(TEMPLATE_MARKER),
+            "Expected the second configuration to use its swapped template",
         )
     }
 }

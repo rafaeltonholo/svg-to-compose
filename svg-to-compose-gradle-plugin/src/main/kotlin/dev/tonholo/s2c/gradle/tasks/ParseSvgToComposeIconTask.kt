@@ -13,6 +13,7 @@ import dev.tonholo.s2c.gradle.internal.GradleS2cConfig
 import dev.tonholo.s2c.gradle.internal.cache.PersistentOutputRegistry
 import dev.tonholo.s2c.gradle.internal.inject.GradlePluginGraph
 import dev.tonholo.s2c.gradle.internal.logger.setLogLevel
+import dev.tonholo.s2c.gradle.internal.parser.DiscoveredTemplate
 import dev.tonholo.s2c.gradle.internal.parser.IconParserConfigurationImpl
 import dev.tonholo.s2c.gradle.internal.parser.TemplateMode
 import dev.tonholo.s2c.gradle.internal.parser.findDiscoveredTemplate
@@ -40,13 +41,10 @@ import org.gradle.api.logging.Logging
 import org.gradle.api.provider.Property
 import org.gradle.api.tasks.CacheableTask
 import org.gradle.api.tasks.Input
-import org.gradle.api.tasks.InputFiles
 import org.gradle.api.tasks.Internal
 import org.gradle.api.tasks.LocalState
 import org.gradle.api.tasks.Nested
 import org.gradle.api.tasks.OutputDirectory
-import org.gradle.api.tasks.PathSensitive
-import org.gradle.api.tasks.PathSensitivity
 import org.gradle.api.tasks.TaskAction
 import org.gradle.api.tasks.TaskProvider
 import org.gradle.api.tasks.options.Option
@@ -104,14 +102,16 @@ internal abstract class ParseSvgToComposeIconTask @Inject constructor(
     internal val configurationNames: List<String>
         get() = configurations.map { it.name }.sorted()
 
-    @get:InputFiles
-    @get:PathSensitive(PathSensitivity.NONE)
-    internal val discoveredTemplateFiles: List<File>
+    /**
+     * Templates found by auto-discovery, keyed by configuration name and the icon output
+     * folder that uses them, relative to the configuration output folder.
+     */
+    @get:Nested
+    internal val discoveredTemplates: Map<String, DiscoveredTemplate>
         get() = activeConfigurations
             .filter { it.iconConfiguration.get().templateMode.getOrElse(TemplateMode.Auto) == TemplateMode.Auto }
-            .flatMap { configuration -> iconOutputDirectories(configuration) }
-            .mapNotNull(::findDiscoveredTemplate)
-            .distinct()
+            .flatMap { configuration -> discoveredTemplatesOf(configuration) }
+            .toMap()
 
     @get:Input
     internal abstract val maxParallelExecutions: Property<Int>
@@ -463,6 +463,18 @@ internal abstract class ParseSvgToComposeIconTask @Inject constructor(
                 null
             } ?: output
         }
+
+    private fun discoveredTemplatesOf(
+        configuration: ProcessorConfiguration,
+    ): List<Pair<String, DiscoveredTemplate>> {
+        val configurationOutput = requireNotNull(outputDirectories[configuration.name])
+        return iconOutputDirectories(configuration).mapNotNull { outputDirectory ->
+            findDiscoveredTemplate(outputDirectory)?.let { template ->
+                val relativeOutput = outputDirectory.relativeTo(configurationOutput).invariantSeparatorsPath
+                "${configuration.name}/$relativeOutput".trimEnd('/') to DiscoveredTemplate(file = template)
+            }
+        }
+    }
 
     private fun iconOutputDirectories(configuration: ProcessorConfiguration): Set<File> {
         val origin = configuration.origin.get().asFile
