@@ -162,14 +162,25 @@ private fun skipTrailingComma(segments: MutableList<Segment>, nextIndex: Int): I
 
 /**
  * Cleans up the comma artifacts left behind at each of the [removals]
- * positions, from the last to the first so the positions still to be
- * cleaned stay valid.
+ * positions, from the last to the first, moving the positions still to be
+ * cleaned past every range deleted along the way.
  */
 private fun StringBuilder.cleanupCommaArtifacts(removals: List<Int>): String {
-    for (removal in removals.asReversed()) {
-        cleanupCommaArtifactAt(removal.coerceAtMost(length))
+    val pending = removals.toMutableList()
+    while (pending.isNotEmpty()) {
+        val removal = pending.removeAt(pending.lastIndex)
+        val deleted = cleanupCommaArtifactAt(removal.coerceAtMost(length)) ?: continue
+        for (index in pending.indices) {
+            pending[index] = pending[index].shiftedPast(deleted)
+        }
     }
     return toString()
+}
+
+private fun Int.shiftedPast(deleted: IntRange): Int = when {
+    this <= deleted.first -> this
+    this > deleted.last -> this - (deleted.last - deleted.first + 1)
+    else -> deleted.first
 }
 
 /**
@@ -177,8 +188,10 @@ private fun StringBuilder.cleanupCommaArtifacts(removals: List<Int>): String {
  *
  * Only the characters adjacent to [removal] are inspected, so commas anywhere
  * else on the line, string literals included, are kept as they are.
+ *
+ * @return The deleted index range, or null when nothing was deleted.
  */
-private fun StringBuilder.cleanupCommaArtifactAt(removal: Int) {
+private fun StringBuilder.cleanupCommaArtifactAt(removal: Int): IntRange? {
     val before = lastNonWhitespaceIndexBefore(removal)
     val after = firstNonWhitespaceIndexFrom(removal)
     val opensArguments = before >= 0 && this[before] == '('
@@ -186,16 +199,14 @@ private fun StringBuilder.cleanupCommaArtifactAt(removal: Int) {
     val commaBefore = before >= 0 && this[before] == ','
     val commaAfter = after < length && this[after] == ','
 
-    when {
-        opensArguments && commaAfter -> deleteRange(
-            startIndex = before + 1,
-            endIndex = firstNonWhitespaceIndexFrom(after + 1),
-        )
-
-        commaBefore && commaAfter -> deleteRange(startIndex = before + 1, endIndex = after + 1)
-
-        commaBefore && closesArguments -> deleteRange(startIndex = before, endIndex = after)
+    val deleted = when {
+        opensArguments && commaAfter -> before + 1 until firstNonWhitespaceIndexFrom(after + 1)
+        commaBefore && commaAfter -> before + 1..after
+        commaBefore && closesArguments -> before until after
+        else -> return null
     }
+    deleteRange(startIndex = deleted.first, endIndex = deleted.last + 1)
+    return deleted
 }
 
 private fun StringBuilder.lastNonWhitespaceIndexBefore(index: Int): Int {

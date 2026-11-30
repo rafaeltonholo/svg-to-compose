@@ -101,6 +101,22 @@ class NullParamTrimmerTest {
         assertEquals(expected = "fn()", actual = actual)
     }
 
+    @Test
+    fun `given consecutive null parameters sharing a removal position - when assembling - then text after the call is untouched`() {
+        // Arrange
+        val tokens = listOf(
+            ResolvedToken.Text("fn(fill = Color.Red,      alpha = "),
+            ResolvedToken.Null,
+            ResolvedToken.Text(", beta = "),
+            ResolvedToken.Null,
+            ResolvedToken.Text(""") + "a,,b""""),
+        )
+        // Act
+        val actual = NullParamTrimmer.assemble(tokens)
+        // Assert
+        assertEquals(expected = """fn(fill = Color.Red) + "a,,b"""", actual = actual)
+    }
+
     @Suppress("unused", "EnumEntryName")
     enum class StringLiteralCase(val literal: String) {
         `double comma`(literal = "a,,b"),
