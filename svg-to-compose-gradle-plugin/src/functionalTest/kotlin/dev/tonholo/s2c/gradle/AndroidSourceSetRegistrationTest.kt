@@ -245,7 +245,11 @@ class AndroidSourceSetRegistrationTest {
     // Gradle runner
     // -------------------------------------------------------------------------
 
-    private fun gradle(config: AgpTestConfig, projectDir: File, vararg tasks: String) = GradleRunner.create()
+    private fun gradle(
+        config: AgpTestConfig,
+        projectDir: File,
+        vararg tasks: String,
+    ) = GradleRunner.create()
         .withProjectDir(projectDir)
         .apply { config.gradleVersion?.let(::withGradleVersion) }
         // Do NOT use withPluginClasspath() — see class KDoc.
