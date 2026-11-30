@@ -84,7 +84,7 @@ Run these in order, stopping at the first failure to fix before proceeding:
 
 ```bash
 # 1. Static analysis
-./gradlew detekt detektMetadataCommonMain
+./gradlew detekt
 
 # 2. Build
 ./gradlew build
