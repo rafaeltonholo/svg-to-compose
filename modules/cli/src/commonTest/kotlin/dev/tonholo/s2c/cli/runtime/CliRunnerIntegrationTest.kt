@@ -65,6 +65,7 @@ class CliRunnerIntegrationTest {
             ),
         )
         harness.runBatch(outputFormat = OutputFormat.Json)
+        assertEquals(expected = "", actual = harness.terminalOutput)
         return harness.printedLines.map { line -> Json.parseToJsonElement(line).jsonObject }
     }
 
