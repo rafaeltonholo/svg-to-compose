@@ -102,6 +102,7 @@ class TemplateModeFunctionalTest : GradleFunctionalTest() {
         iconsDir: String,
         destinationPackage: String,
         recursive: Boolean = false,
+        iconOptions: String = "",
     ): String {
         val recursiveCall = if (recursive) "recursive()" else ""
         return """
@@ -112,6 +113,7 @@ class TemplateModeFunctionalTest : GradleFunctionalTest() {
         |            icons {
         |                noPreview()
         |                persist()
+        |                $iconOptions
         |            }
         |        }
         """.trimMargin()
@@ -206,6 +208,37 @@ class TemplateModeFunctionalTest : GradleFunctionalTest() {
         setupPersistentBuildGradle(
             persistentConfiguration(name = "icons", iconsDir = "icons", destinationPackage = PACKAGE, recursive = true),
         )
+        writeSvg("icons/$CHILD_FOLDER", "icon-a.svg", SIMPLE_SVG)
+        val childTemplate = persistentTemplateFile(destinationPackage = PACKAGE, subFolder = CHILD_FOLDER)
+        writeTemplate(templateFile = childTemplate, marker = TEMPLATE_MARKER)
+        runGradle(TASK_NAME)
+
+        // Act
+        writeTemplate(templateFile = childTemplate, marker = EDITED_TEMPLATE_MARKER)
+        val result = runGradle(TASK_NAME)
+
+        // Assert
+        assertTaskOutcome(result, TASK_PATH, TaskOutcome.SUCCESS)
+        assertTrue(
+            readPersistentIcon(destinationPackage = PACKAGE, subFolder = CHILD_FOLDER).contains(EDITED_TEMPLATE_MARKER),
+            "Expected the edited child template to shape the regenerated icon",
+        )
+    }
+
+    @Test
+    fun `given a child folder whose first files are not icons - when its template is edited - then the child icon uses the edited template`() {
+        // Arrange
+        setupPersistentBuildGradle(
+            persistentConfiguration(
+                name = "icons",
+                iconsDir = "icons",
+                destinationPackage = PACKAGE,
+                recursive = true,
+                iconOptions = "exclude(Regex(\"a-excluded.*\"))",
+            ),
+        )
+        writeSvg("icons/$CHILD_FOLDER", "a-excluded.svg", SIMPLE_SVG)
+        writeSvg("icons/$CHILD_FOLDER", "a-notes.txt", SIMPLE_SVG)
         writeSvg("icons/$CHILD_FOLDER", "icon-a.svg", SIMPLE_SVG)
         val childTemplate = persistentTemplateFile(destinationPackage = PACKAGE, subFolder = CHILD_FOLDER)
         writeTemplate(templateFile = childTemplate, marker = TEMPLATE_MARKER)
