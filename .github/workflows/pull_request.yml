@@ -56,6 +56,13 @@ jobs:
             ./gradlew cleanAllTests allTests
           continue-on-error: false
 
+        - name: Verify gradle plugin functional tests
+          if: matrix.os == 'ubuntu-latest'
+          shell: bash
+          run: |
+            ./gradlew :svg-to-compose-gradle-plugin:functionalTest
+          continue-on-error: false
+
         - name: Upload native binary
           uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
           with:
