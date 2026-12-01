@@ -19,7 +19,7 @@ gradle-plugin-publish = "2.1.1"
 buildconfig = "6.0.9"
 dokka = "2.2.0"
 junit-jupiter = "6.0.3"
-shadow = "9.4.1"
+shadow = "9.6.1"
 
 [libraries]
 com-squareup-okio = { group = "com.squareup.okio", name = "okio", version.ref = "okio" }
