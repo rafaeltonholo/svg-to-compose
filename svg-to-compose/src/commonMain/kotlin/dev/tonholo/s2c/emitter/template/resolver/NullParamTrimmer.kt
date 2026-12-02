@@ -84,11 +84,13 @@ private fun trimNullParams(lineTokens: List<ResolvedToken>): String {
     }
 
     val result = StringBuilder()
+    val removals = mutableListOf<Int>()
     var i = 0
     while (i < segments.size) {
         val seg = segments[i]
         if (seg is Segment.NullMarker) {
             stripPrecedingParam(result)
+            removals.add(result.length)
             i = skipTrailingComma(segments, i + 1)
         } else {
             result.append((seg as Segment.Text).value)
@@ -96,7 +98,7 @@ private fun trimNullParams(lineTokens: List<ResolvedToken>): String {
         }
     }
 
-    return cleanupCommaArtifacts(result.toString())
+    return result.cleanupCommaArtifacts(removals)
 }
 
 /**
@@ -158,23 +160,69 @@ private fun skipTrailingComma(segments: MutableList<Segment>, nextIndex: Int): I
     return nextIndex
 }
 
-// Pre-compiled patterns for comma artifact cleanup.
-private val LEADING_COMMA = Regex("""\(\s*,\s*""")
-private val TRAILING_COMMA = Regex(""",\s*\)""")
-private val DOUBLE_COMMA = Regex(""",\s*,""")
+/**
+ * Cleans up the comma artifacts left behind at each of the [removals]
+ * positions, from the last to the first, moving the positions still to be
+ * cleaned past every range deleted along the way.
+ */
+private fun StringBuilder.cleanupCommaArtifacts(removals: List<Int>): String {
+    val pending = removals.toMutableList()
+    while (pending.isNotEmpty()) {
+        val removal = pending.removeAt(pending.lastIndex)
+        val deleted = cleanupCommaArtifactAt(removal.coerceAtMost(length)) ?: continue
+        for (index in pending.indices) {
+            pending[index] = pending[index].shiftedPast(deleted)
+        }
+    }
+    return toString()
+}
+
+private fun Int.shiftedPast(deleted: IntRange): Int = when {
+    this <= deleted.first -> this
+    this > deleted.last -> this - (deleted.last - deleted.first + 1)
+    else -> deleted.first
+}
 
 /**
- * Cleans up comma artifacts after null parameter stripping.
+ * Removes the comma left dangling by a parameter stripped at [removal].
+ *
+ * Only the characters adjacent to [removal] are inspected, so commas anywhere
+ * else on the line, string literals included, are kept as they are.
+ *
+ * @return The deleted index range, or null when nothing was deleted.
  */
-private fun cleanupCommaArtifacts(text: String): String {
-    var result = text
-    // "(," → "("
-    result = result.replace(LEADING_COMMA, "(")
-    // ",)" → ")"
-    result = result.replace(TRAILING_COMMA, ")")
-    // ",," → ","
-    result = result.replace(DOUBLE_COMMA, ",")
-    return result
+private fun StringBuilder.cleanupCommaArtifactAt(removal: Int): IntRange? {
+    val before = lastNonWhitespaceIndexBefore(removal)
+    val after = firstNonWhitespaceIndexFrom(removal)
+    val opensArguments = before >= 0 && this[before] == '('
+    val closesArguments = after < length && this[after] == ')'
+    val commaBefore = before >= 0 && this[before] == ','
+    val commaAfter = after < length && this[after] == ','
+
+    val deleted = when {
+        opensArguments && commaAfter -> before + 1 until firstNonWhitespaceIndexFrom(after + 1)
+        commaBefore && commaAfter -> before + 1..after
+        commaBefore && closesArguments -> before until after
+        else -> return null
+    }
+    deleteRange(startIndex = deleted.first, endIndex = deleted.last + 1)
+    return deleted
+}
+
+private fun StringBuilder.lastNonWhitespaceIndexBefore(index: Int): Int {
+    var position = index - 1
+    while (position >= 0 && this[position].isWhitespace()) {
+        position--
+    }
+    return position
+}
+
+private fun StringBuilder.firstNonWhitespaceIndexFrom(index: Int): Int {
+    var position = index
+    while (position < length && this[position].isWhitespace()) {
+        position++
+    }
+    return position
 }
 
 private sealed interface Segment {
