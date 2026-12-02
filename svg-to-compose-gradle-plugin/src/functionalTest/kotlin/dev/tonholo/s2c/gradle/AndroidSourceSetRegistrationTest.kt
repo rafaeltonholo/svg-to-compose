@@ -35,7 +35,11 @@ import kotlin.test.assertTrue
  * multiple AGP versions in the same daemon JVM.
  */
 class AndroidSourceSetRegistrationTest {
-    private data class AgpTestConfig(val agpVersion: String, val compileSdk: Int) {
+    private data class AgpTestConfig(
+        val agpVersion: String,
+        val compileSdk: Int,
+        val gradleVersion: String? = null,
+    ) {
         /** AGP 9+ bundles Kotlin support; the separate KGP plugin must NOT be applied. */
         val needsKotlinPlugin: Boolean get() = agpVersion.startsWith("8")
     }
@@ -46,7 +50,13 @@ class AndroidSourceSetRegistrationTest {
     }
 
     companion object {
-        private val AGP_8 = AgpTestConfig(agpVersion = "8.13.2", compileSdk = 35)
+        private const val AGP_8_GRADLE_VERSION = "9.5.1"
+
+        private val AGP_8 = AgpTestConfig(
+            agpVersion = "8.13.2",
+            compileSdk = 35,
+            gradleVersion = AGP_8_GRADLE_VERSION,
+        )
         private val AGP_9 = AgpTestConfig(agpVersion = "9.1.0", compileSdk = 36)
 
         private val androidHome: String? =
@@ -148,7 +158,7 @@ class AndroidSourceSetRegistrationTest {
         skipIfNoAndroidSdk()
         val projectDir = scaffoldProject(dsl) { buildScript(config, dsl) }
         try {
-            val result = gradle(projectDir, "parseSvgToComposeIcon")
+            val result = gradle(config, projectDir, "parseSvgToComposeIcon")
             val task = result.task(":parseSvgToComposeIcon")
             assertNotNull(task, "Task :parseSvgToComposeIcon was not found in the build")
             assertEquals(TaskOutcome.SUCCESS, task.outcome)
@@ -165,7 +175,7 @@ class AndroidSourceSetRegistrationTest {
         skipIfNoAndroidSdk()
         val projectDir = scaffoldProject(dsl) { buildScript(config, dsl) }
         try {
-            val result = gradle(projectDir, "parseSvgToComposeIcon")
+            val result = gradle(config, projectDir, "parseSvgToComposeIcon")
 
             val task = result.task(":parseSvgToComposeIcon")
             assertNotNull(task, "Task :parseSvgToComposeIcon was not found in the build")
@@ -197,7 +207,7 @@ class AndroidSourceSetRegistrationTest {
             buildScript(config, dsl, buildDirOverride = buildDirOverride)
         }
         try {
-            val result = gradle(projectDir, "parseSvgToComposeIcon")
+            val result = gradle(config, projectDir, "parseSvgToComposeIcon")
 
             val task = result.task(":parseSvgToComposeIcon")
             assertNotNull(task, "Task :parseSvgToComposeIcon was not found in the build")
@@ -235,8 +245,13 @@ class AndroidSourceSetRegistrationTest {
     // Gradle runner
     // -------------------------------------------------------------------------
 
-    private fun gradle(projectDir: File, vararg tasks: String) = GradleRunner.create()
+    private fun gradle(
+        config: AgpTestConfig,
+        projectDir: File,
+        vararg tasks: String,
+    ) = GradleRunner.create()
         .withProjectDir(projectDir)
+        .apply { config.gradleVersion?.let(::withGradleVersion) }
         // Do NOT use withPluginClasspath() — see class KDoc.
         .withArguments(*tasks, "--stacktrace")
         .forwardOutput()
