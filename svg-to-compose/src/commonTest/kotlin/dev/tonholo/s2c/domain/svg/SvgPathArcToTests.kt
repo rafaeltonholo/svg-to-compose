@@ -1,5 +1,7 @@
 package dev.tonholo.s2c.domain.svg
 
+import app.cash.burst.Burst
+import app.cash.burst.burstValues
 import dev.tonholo.s2c.domain.ImageVectorNode
 import dev.tonholo.s2c.domain.PathNodes
 import dev.tonholo.s2c.domain.emit
@@ -96,6 +98,119 @@ class SvgPathArcToTests : BaseSvgTest() {
             assertIs<PathNodes.ArcTo>(this)
             assertFalse(isRelative)
         }
+    }
+
+    @Test
+    @Burst
+    fun `given absolute arc with concatenated flags - when parsed - then flags are separated`(
+        flags: String = burstValues("00", "01", "10", "11"),
+    ) {
+        // Arrange
+        val path = SvgPathNode(
+            parent = root,
+            attributes = mutableMapOf(
+                "d" to "M10 80 A25 25 0 $flags 50 50",
+            ),
+        )
+        // Act
+        val node = with(logger) { path.asNode(minified = false) } as ImageVectorNode.Path
+        val nodes = node.wrapper.nodes
+        // Assert
+        assertEquals(expected = 2, actual = nodes.size)
+        val arcTo = nodes[1]
+        assertIs<PathNodes.ArcTo>(arcTo)
+        assertFalse(arcTo.isRelative)
+        assertEquals(expected = 25.0, actual = arcTo.a)
+        assertEquals(expected = 25.0, actual = arcTo.b)
+        assertEquals(expected = 0.0, actual = arcTo.theta)
+        assertEquals(expected = flags[0] == '1', actual = arcTo.isMoreThanHalf)
+        assertEquals(expected = flags[1] == '1', actual = arcTo.isPositiveArc)
+        assertEquals(expected = 50.0, actual = arcTo.x)
+        assertEquals(expected = 50.0, actual = arcTo.y)
+    }
+
+    @Test
+    @Burst
+    fun `given arc with leading dot radii - when parsed - then the endpoint keeps its digits`(
+        command: Char = burstValues('A', 'a'),
+    ) {
+        // Arrange
+        val path = SvgPathNode(
+            parent = root,
+            attributes = mutableMapOf(
+                "d" to "M0 0 ${command}5 .5 .5 0 1 20 20",
+            ),
+        )
+        // Act
+        val node = with(logger) { path.asNode(minified = false) } as ImageVectorNode.Path
+        val arcTo = node.wrapper.nodes[1]
+        // Assert
+        assertIs<PathNodes.ArcTo>(arcTo)
+        assertEquals(expected = 20.0, actual = arcTo.x)
+        assertEquals(expected = 20.0, actual = arcTo.y)
+    }
+
+    @Test
+    fun `given absolute arcs with no space after flags - when parsed - then every arc keeps its flags and endpoint`() {
+        // Arrange
+        val path = SvgPathNode(
+            parent = root,
+            attributes = mutableMapOf(
+                "d" to "A20 60 45 0130 20 " +
+                    "A20 60 45 01-30 20 " +
+                    "A20 60 45 01-.30 20 " +
+                    "A20 60 45 10-.30 20 " +
+                    "A20 60 45 11-.30 20 " +
+                    "A20 60 45 01.3 20 " +
+                    "A20 60 45 01.0 20 " +
+                    "A20 60 45 11.0 20 " +
+                    "A20 60 45 0 1 30 20",
+            ),
+        )
+        val expected = listOf(
+            flagsAndEndpoint(isMoreThanHalf = false, isPositiveArc = true, x = 30.0),
+            flagsAndEndpoint(isMoreThanHalf = false, isPositiveArc = true, x = -30.0),
+            flagsAndEndpoint(isMoreThanHalf = false, isPositiveArc = true, x = -0.3),
+            flagsAndEndpoint(isMoreThanHalf = true, isPositiveArc = false, x = -0.3),
+            flagsAndEndpoint(isMoreThanHalf = true, isPositiveArc = true, x = -0.3),
+            flagsAndEndpoint(isMoreThanHalf = false, isPositiveArc = true, x = 0.3),
+            flagsAndEndpoint(isMoreThanHalf = false, isPositiveArc = true, x = 0.0),
+            flagsAndEndpoint(isMoreThanHalf = true, isPositiveArc = true, x = 0.0),
+            flagsAndEndpoint(isMoreThanHalf = false, isPositiveArc = true, x = 30.0),
+        )
+        // Act
+        val node = with(logger) { path.asNode(minified = true) } as ImageVectorNode.Path
+        // Assert
+        val actual = node.wrapper.nodes.map { arcTo ->
+            assertIs<PathNodes.ArcTo>(arcTo)
+            assertFalse(arcTo.isRelative)
+            arcTo.toParsedArc()
+        }
+        assertEquals(expected, actual)
+    }
+
+    @Test
+    @Burst
+    fun `given arc with numbers not separated by whitespace - when parsed - then every argument is read`(
+        command: Char = burstValues('A', 'a'),
+        arc: ArcWithoutWhitespace,
+    ) {
+        // Arrange
+        val path = SvgPathNode(
+            parent = root,
+            attributes = mutableMapOf(
+                "d" to "M0 0 ${command}${arc.arguments}",
+            ),
+        )
+        // Act
+        val node = with(logger) { path.asNode(minified = false) } as ImageVectorNode.Path
+        val nodes = node.wrapper.nodes
+        // Assert
+        assertEquals(expected = 2, actual = nodes.size)
+        val arcTo = nodes[1]
+        assertIs<PathNodes.ArcTo>(arcTo)
+        assertEquals(expected = command.isLowerCase(), actual = arcTo.isRelative)
+        assertEquals(expected = arc.expected, actual = arcTo.toParsedArc())
     }
 
     @Test
@@ -375,4 +490,101 @@ class SvgPathArcToTests : BaseSvgTest() {
             )
         }
     }
+
+    data class ParsedArc(
+        val a: Double,
+        val b: Double,
+        val theta: Double,
+        val isMoreThanHalf: Boolean,
+        val isPositiveArc: Boolean,
+        val x: Double,
+        val y: Double,
+    )
+
+    enum class ArcWithoutWhitespace(val arguments: String, val expected: ParsedArc) {
+        AdjacentDotAfterDecimal(
+            arguments = "5 1.5.5 01 20 20",
+            expected = ParsedArc(
+                a = 5.0,
+                b = 1.5,
+                theta = 0.5,
+                isMoreThanHalf = false,
+                isPositiveArc = true,
+                x = 20.0,
+                y = 20.0,
+            ),
+        ),
+        DotAndMinusAfterDecimal(
+            arguments = "5.5.5-30 0 1 20 20",
+            expected = ParsedArc(
+                a = 5.5,
+                b = 0.5,
+                theta = -30.0,
+                isMoreThanHalf = false,
+                isPositiveArc = true,
+                x = 20.0,
+                y = 20.0,
+            ),
+        ),
+        LeadingDotNumbers(
+            arguments = ".5.5.5 0 1 20 20",
+            expected = ParsedArc(
+                a = 0.5,
+                b = 0.5,
+                theta = 0.5,
+                isMoreThanHalf = false,
+                isPositiveArc = true,
+                x = 20.0,
+                y = 20.0,
+            ),
+        ),
+        ExponentSigns(
+            arguments = "1e-5 1E-5 0 0 1 20 20",
+            expected = ParsedArc(
+                a = 1e-5,
+                b = 1e-5,
+                theta = 0.0,
+                isMoreThanHalf = false,
+                isPositiveArc = true,
+                x = 20.0,
+                y = 20.0,
+            ),
+        ),
+        MinusAfterExponent(
+            arguments = "1e-5 1E-5-30 01 20 20",
+            expected = ParsedArc(
+                a = 1e-5,
+                b = 1e-5,
+                theta = -30.0,
+                isMoreThanHalf = false,
+                isPositiveArc = true,
+                x = 20.0,
+                y = 20.0,
+            ),
+        ),
+    }
+
+    private fun flagsAndEndpoint(
+        isMoreThanHalf: Boolean,
+        isPositiveArc: Boolean,
+        x: Double,
+    ) = ParsedArc(
+        a = 20.0,
+        b = 60.0,
+        theta = 45.0,
+        isMoreThanHalf = isMoreThanHalf,
+        isPositiveArc = isPositiveArc,
+        x = x,
+        y = 20.0,
+    )
+
+    private fun PathNodes.ArcTo.toParsedArc() = ParsedArc(
+        a = a,
+        b = b,
+        theta = theta,
+        isMoreThanHalf = isMoreThanHalf,
+        isPositiveArc = isPositiveArc,
+        x = x,
+        y = y,
+    )
 }
