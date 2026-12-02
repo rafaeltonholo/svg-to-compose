@@ -13,7 +13,10 @@ import dev.tonholo.s2c.gradle.internal.GradleS2cConfig
 import dev.tonholo.s2c.gradle.internal.cache.PersistentOutputRegistry
 import dev.tonholo.s2c.gradle.internal.inject.GradlePluginGraph
 import dev.tonholo.s2c.gradle.internal.logger.setLogLevel
+import dev.tonholo.s2c.gradle.internal.parser.DiscoveredTemplate
 import dev.tonholo.s2c.gradle.internal.parser.IconParserConfigurationImpl
+import dev.tonholo.s2c.gradle.internal.parser.TemplateMode
+import dev.tonholo.s2c.gradle.internal.parser.findDiscoveredTemplate
 import dev.tonholo.s2c.gradle.internal.service.S2cWorkerBridge
 import dev.tonholo.s2c.gradle.tasks.worker.IconParsingWorkAction
 import dev.tonholo.s2c.io.FileManager
@@ -95,6 +98,17 @@ internal abstract class ParseSvgToComposeIconTask @Inject constructor(
     @get:Input
     internal val configurationNames: List<String>
         get() = configurations.map { it.name }.sorted()
+
+    /**
+     * Templates found by auto-discovery, keyed by configuration name and the template
+     * folder, relative to the configuration output folder.
+     */
+    @get:Nested
+    internal val discoveredTemplates: Map<String, DiscoveredTemplate>
+        get() = activeConfigurations
+            .filter { it.iconConfiguration.get().templateMode.getOrElse(TemplateMode.Auto) == TemplateMode.Auto }
+            .flatMap { configuration -> discoveredTemplatesOf(configuration) }
+            .toMap()
 
     @get:Input
     internal abstract val maxParallelExecutions: Property<Int>
@@ -421,6 +435,7 @@ internal abstract class ParseSvgToComposeIconTask @Inject constructor(
             excludeDirPattern.set(iconConfiguration.excludeDir.orNull?.pattern)
             kmpPreview.set(kmp.get())
             templateFilePath.set(iconConfiguration.templateFile.orNull?.asFile)
+            templateMode.set(iconConfiguration.templateMode)
             resultFilePath.set(resultFile.absolutePath)
             this.bridgeToken.set(bridgeToken)
             tempDirPath.set(temporaryDir.resolve("worker-${path.name.hashCode()}").absolutePath)
@@ -441,6 +456,50 @@ internal abstract class ParseSvgToComposeIconTask @Inject constructor(
                 null
             } ?: output
         }
+
+    private fun discoveredTemplatesOf(
+        configuration: ProcessorConfiguration,
+    ): List<Pair<String, DiscoveredTemplate>> {
+        val configurationOutput = requireNotNull(outputDirectories[configuration.name])
+        return iconOutputDirectories(configuration)
+            .mapNotNull(::findDiscoveredTemplate)
+            .distinct()
+            .map { template ->
+                val templateFolder = template.parentFile.relativeTo(configurationOutput).invariantSeparatorsPath
+                "${configuration.name}/$templateFolder".trimEnd('/') to DiscoveredTemplate(file = template)
+            }
+    }
+
+    private fun iconOutputDirectories(configuration: ProcessorConfiguration): Set<File> {
+        val root = configuration.origin.get().asFile.toOkioPath()
+        val recursive = configuration.recursive.get()
+        return firstIconOfEachFolder(configuration)
+            .map { icon -> buildOutput(configuration, recursive, icon, root).toFile() }
+            .toSet()
+    }
+
+    private fun firstIconOfEachFolder(configuration: ProcessorConfiguration): Collection<Path> {
+        val origin = configuration.origin.get().asFile
+        val root = origin.toOkioPath()
+        val recursive = configuration.recursive.get()
+        val iconConfiguration = configuration.iconConfiguration.get()
+        val firstIconByFolder = mutableMapOf<File, Path>()
+        origin.walkTopDown()
+            .maxDepth(if (recursive) Int.MAX_VALUE else 1)
+            .filter { file -> file.parentFile !in firstIconByFolder && file.isFile }
+            .forEach { file ->
+                val path = file.toOkioPath()
+                val isIcon = path.isEligibleForProcessing(
+                    root = root,
+                    recursive = recursive,
+                    maxDepth = configuration.maxDepth.orNull,
+                    exclude = iconConfiguration.exclude.orNull,
+                    excludeDir = iconConfiguration.excludeDir.orNull,
+                )
+                if (isIcon) firstIconByFolder[file.parentFile] = path
+            }
+        return firstIconByFolder.values
+    }
 
     private fun buildDestinationPackage(
         configuration: ProcessorConfiguration,
