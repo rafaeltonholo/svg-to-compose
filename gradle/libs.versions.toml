@@ -2,7 +2,7 @@
 agp = "9.1.0"
 burst = "2.14.0"
 kotlin = "2.4.21"
-compose-rules = "0.5.6"
+compose-rules = "0.6.8"
 kotlinx-coroutines = "1.10.2"
 kotlinx-serialization = "1.10.0"
 ktoml = "0.7.1"
