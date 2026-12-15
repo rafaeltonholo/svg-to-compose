@@ -7,6 +7,7 @@ import okio.Path.Companion.toPath
 import okio.fakefilesystem.FakeFileSystem
 import kotlin.test.AfterTest
 import kotlin.test.Test
+import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
@@ -264,6 +265,38 @@ class ErrorReportWriterTest {
             expected = workingDir / "s2c-errors-2026-04-07T14-50-00.log",
             actual = reportPath,
         )
+    }
+
+    @Test
+    fun `given reports in the same second - when writing again - then numbered files preserve each report`() {
+        // Arrange
+        fileSystem.createDirectories(workingDir)
+        val baseName = "s2c-errors-2026-04-07T14-50-00"
+        fun writeFailure(fileName: String) = requireNotNull(
+            writer().write(
+                version = "2.2.0",
+                config = runConfig,
+                totalFiles = 1,
+                succeeded = 0,
+                failedFiles = listOf(
+                    BugReportFailure(fileName = fileName, errorCode = ErrorCode.ParseSvgError, message = "bad"),
+                ),
+                stackTraceEnabled = false,
+            ),
+        )
+
+        // Act
+        val first = writeFailure("first.svg")
+        val second = writeFailure("second.svg")
+        val third = writeFailure("third.svg")
+
+        // Assert
+        assertEquals(workingDir / "$baseName.log", first)
+        assertEquals(workingDir / "$baseName-1.log", second)
+        assertEquals(workingDir / "$baseName-2.log", third)
+        assertContains(fileSystem.read(first) { readUtf8() }, "first.svg")
+        assertContains(fileSystem.read(second) { readUtf8() }, "second.svg")
+        assertContains(fileSystem.read(third) { readUtf8() }, "third.svg")
     }
 
     companion object {

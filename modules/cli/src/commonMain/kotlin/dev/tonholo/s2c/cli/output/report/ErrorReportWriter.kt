@@ -41,7 +41,6 @@ internal class ErrorReportWriter(
         if (failedFiles.isEmpty()) return null
 
         val timestamp = formatTimestamp(epochMillis = nowEpochMillis())
-        val reportPath = workingDir / "s2c-errors-$timestamp.log"
 
         val report = buildReport(
             timestamp = timestamp,
@@ -52,8 +51,20 @@ internal class ErrorReportWriter(
             failedFiles = failedFiles,
             stackTraceEnabled = stackTraceEnabled,
         )
-        fileSystem.write(file = reportPath) { writeUtf8(report) }
+        val reportPath = resolveReportPath(timestamp)
+        fileSystem.write(file = reportPath, mustCreate = true) { writeUtf8(report) }
         return reportPath
+    }
+
+    private fun resolveReportPath(timestamp: String): Path {
+        val baseName = "s2c-errors-$timestamp"
+        var path = workingDir / "$baseName.log"
+        var suffix = 1
+        while (fileSystem.exists(path)) {
+            path = workingDir / "$baseName-$suffix.log"
+            suffix++
+        }
+        return path
     }
 
     private fun buildReport(

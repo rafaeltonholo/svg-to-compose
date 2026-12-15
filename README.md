@@ -297,8 +297,9 @@ override that choice with flags.
 Whatever the mode, a run that processes files writes a log file under
 `.s2c/logs` (change the directory with `--log-dir`), and a failed run also
 saves an error report named
-`s2c-errors-<timestamp>.log` in the current directory. The CLI exits with a
-non-zero status when any file fails.
+`s2c-errors-<timestamp>.log` in the current directory. If that name is taken,
+the CLI adds `-1`, `-2`, and so on before `.log` until it finds an unused name.
+The CLI exits with a non-zero status when any file fails.
 
 **Plain text output**
 
