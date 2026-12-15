@@ -296,6 +296,9 @@ GitHub issue URL. The report contains the run configuration and the failure
 messages, not your SVG content. In the dashboard you can press `c` to copy the
 report to the clipboard.
 
+If the report already exists, the CLI tries `s2c-errors-<timestamp>-1.log`,
+then `s2c-errors-<timestamp>-2.log`, and so on until it finds an unused name.
+
 The exit status is non-zero when any file fails, in every mode.
 
 ## Result Examples
