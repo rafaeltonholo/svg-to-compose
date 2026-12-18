@@ -72,7 +72,7 @@ src/
 ./gradlew :svg-to-compose:build
 ./gradlew :svg-to-compose:allTests
 ./gradlew :svg-to-compose:allTests --tests "dev.tonholo.s2c.lexer.css.CssTokenizerTest"
-./gradlew :svg-to-compose:detektMetadataCommonMain
+./gradlew :svg-to-compose:detekt
 ```
 
 ## Conventions

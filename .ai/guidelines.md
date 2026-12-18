@@ -70,7 +70,7 @@ To run a specific test class:
 
 ```bash
 ./gradlew detekt                       # Run Detekt on all modules
-./gradlew :svg-to-compose:detektMetadataCommonMain  # Detekt on core library
+./gradlew :svg-to-compose:detekt                  # Detekt on core library
 ./gradlew :svg-to-compose-gradle-plugin:detekt      # Detekt on Gradle plugin
 ./gradlew mergeDetektReport            # Merge all Detekt reports
 ```

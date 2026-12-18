@@ -7,5 +7,5 @@ This is the core KMP library handling SVG/AVG parsing and Compose `ImageVector` 
 ```bash
 ./gradlew :svg-to-compose:build
 ./gradlew :svg-to-compose:allTests
-./gradlew :svg-to-compose:detektMetadataCommonMain
+./gradlew :svg-to-compose:detekt
 ```
