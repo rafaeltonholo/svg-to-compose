@@ -318,7 +318,7 @@ class ProcessorExclusionTest {
     }
 
     @Test
-    fun `given ParserConfig exclusion resolution - when checked - then handles empty, single, deduplicated, and combined patterns`() {
+    fun `given ParserConfig exclusion resolution - when checked - then handles empty single deduplicated and combined patterns`() {
         // Arrange
         val single = ".*_draft".toRegex()
         val emptyConfig = testConfig()

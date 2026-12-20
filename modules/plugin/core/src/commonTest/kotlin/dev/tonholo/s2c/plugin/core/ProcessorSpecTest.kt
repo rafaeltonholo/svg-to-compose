@@ -189,7 +189,7 @@ class ProcessorSpecTest {
     }
 
     @Test
-    fun `given valid directory, package, and theme - when validated - then passes`() {
+    fun `given valid directory package and theme - when validated - then passes`() {
         // Arrange
         val fileSystem = FakeFileSystem()
         val origin = "/assets/icons".toPath()
@@ -230,7 +230,7 @@ class ProcessorSpecTest {
     }
 
     @Test
-    fun `given missing theme, unset origin, and blank package - when validated - then returns exact ordered errors`() {
+    fun `given missing theme unset origin and blank package - when validated - then returns exact ordered errors`() {
         // Arrange
         val fileSystem = FakeFileSystem()
         val spec = ProcessorSpec()
@@ -396,7 +396,7 @@ class ProcessorSpecTest {
     }
 
     @Test
-    fun `given missing theme, nonexistent origin, and blank package - when validated - then orders theme, origin, then package`() {
+    fun `given missing theme nonexistent origin and blank package - when validated - then orders theme origin then package`() {
         // Arrange
         val fileSystem = FakeFileSystem()
         val spec = ProcessorSpec(

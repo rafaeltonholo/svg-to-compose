@@ -488,7 +488,7 @@ class ParserConfigMapperTest {
     }
 
     @Test
-    fun `given null, empty, single, and multiple patterns - when compilePatterns - then returns independent regex list`() {
+    fun `given null empty single and multiple patterns - when compilePatterns - then returns independent regex list`() {
         // Act & Assert
         assertTrue(compilePatterns(null).isEmpty())
         assertTrue(compilePatterns(emptyList()).isEmpty())
