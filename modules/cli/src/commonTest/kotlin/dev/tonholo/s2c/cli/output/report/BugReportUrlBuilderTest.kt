@@ -13,6 +13,19 @@ class BugReportUrlBuilderTest {
         message: String = "bad",
     ) = BugReportFailure(fileName = fileName, errorCode = errorCode, message = message)
 
+    private val tenErrorCodes = listOf(
+        ErrorCode.FileNotFoundError,
+        ErrorCode.SvgoOptimizationError,
+        ErrorCode.AvocadoOptimizationError,
+        ErrorCode.NotSupportedFileError,
+        ErrorCode.OutputNotDirectoryError,
+        ErrorCode.ParseSvgError,
+        ErrorCode.MissingCoreDependency,
+        ErrorCode.FailedToParseIconError,
+        ErrorCode.TemplateEmissionError,
+        ErrorCode.GradlePluginError,
+    )
+
     private fun build(
         builder: BugReportUrlBuilder = BugReportUrlBuilder(),
         commandLine: String = "s2c -p com.example.icons -o ./generated ./icons",
@@ -186,6 +199,57 @@ class BugReportUrlBuilderTest {
         )
         val steps = decodeQueryParam(url = url, key = "reproduction-steps")
         assertTrue(actual = steps.contains("s2c "), message = steps)
+    }
+
+    @Test
+    fun `given many error codes - when url without file list exceeds limit - then code lists are capped`() {
+        // Arrange
+        val builder = BugReportUrlBuilder(maxUrlLength = 1000)
+        val failures = tenErrorCodes.map { failed(fileName = "${it.name}.svg", errorCode = it) }
+
+        // Act
+        val url = build(builder = builder, totalFiles = failures.size, failedFiles = failures)
+
+        // Assert
+        assertTrue(
+            actual = url.length <= 1000,
+            message = "URL length ${url.length} exceeded the configured limit, url: $url",
+        )
+        val title = decodeQueryParam(url = url, key = "title")
+        assertEquals(
+            expected = "[Bug]: Conversion failed: FileNotFoundError, SvgoOptimizationError, " +
+                "AvocadoOptimizationError (+7 more)",
+            actual = title,
+        )
+        val description = decodeQueryParam(url = url, key = "bug-description")
+        assertTrue(
+            actual = description.contains(
+                "Error codes: FileNotFoundError, SvgoOptimizationError, AvocadoOptimizationError (+7 more)",
+            ),
+            message = description,
+        )
+    }
+
+    @Test
+    fun `given many error codes - when url without file list fits limit - then every code is kept`() {
+        // Arrange
+        val builder = BugReportUrlBuilder(maxUrlLength = 1200)
+        val failures = tenErrorCodes.map { failed(fileName = "${it.name}.svg", errorCode = it) }
+
+        // Act
+        val url = build(builder = builder, totalFiles = failures.size, failedFiles = failures)
+
+        // Assert
+        assertTrue(
+            actual = url.length <= 1200,
+            message = "URL length ${url.length} exceeded the configured limit, url: $url",
+        )
+        val title = decodeQueryParam(url = url, key = "title")
+        assertEquals(
+            expected = "[Bug]: Conversion failed: " + tenErrorCodes.joinToString(separator = ", ") { it.name },
+            actual = title,
+        )
+        assertTrue(actual = !url.contains("input-output="), message = "file list must be dropped: $url")
     }
 
     @Test

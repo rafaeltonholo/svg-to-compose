@@ -36,7 +36,9 @@ internal data class BugReportFailure(
  *
  * To avoid exceeding browser / GitHub URL length limits, the per-file output
  * is dropped and the description points the reporter at the locally saved
- * error report when the full URL would exceed [maxUrlLength].
+ * error report when the full URL would exceed [maxUrlLength]. If that is still
+ * too long, the error code list in the title and description is shortened to
+ * the first few codes.
  *
  * @param maxUrlLength the maximum allowed URL length before the truncated
  * variant is produced.
@@ -67,18 +69,24 @@ internal class BugReportUrlBuilder(private val maxUrlLength: Int = DEFAULT_MAX_U
         )
         if (full.length <= maxUrlLength) return full
 
-        return assemble(
-            title = title,
+        fun withoutFileList(maxCodes: Int): String = assemble(
+            title = buildTitle(failedFiles = failedFiles, maxCodes = maxCodes),
             description = buildDescription(
                 totalFiles = totalFiles,
                 succeeded = succeeded,
                 failedFiles = failedFiles,
                 fileListOmitted = true,
+                maxCodes = maxCodes,
             ),
             reproductionSteps = reproductionSteps,
             environment = environment,
             inputOutput = null,
         )
+
+        val withoutFiles = withoutFileList(maxCodes = Int.MAX_VALUE)
+        if (withoutFiles.length <= maxUrlLength) return withoutFiles
+
+        return withoutFileList(maxCodes = TRUNCATED_MAX_CODES)
     }
 
     private fun assemble(
@@ -106,16 +114,17 @@ internal class BugReportUrlBuilder(private val maxUrlLength: Int = DEFAULT_MAX_U
         append(percentEncode(value = value))
     }
 
-    private fun buildTitle(failedFiles: List<BugReportFailure>): String {
-        val joined = failedFiles.distinctCodes().joinToString(separator = ", ")
-        return "$TITLE_PREFIX$joined"
-    }
+    private fun buildTitle(
+        failedFiles: List<BugReportFailure>,
+        maxCodes: Int = Int.MAX_VALUE,
+    ): String = "$TITLE_PREFIX${failedFiles.codeSummary(maxCodes = maxCodes)}"
 
     private fun buildDescription(
         totalFiles: Int,
         succeeded: Int,
         failedFiles: List<BugReportFailure>,
         fileListOmitted: Boolean,
+        maxCodes: Int = Int.MAX_VALUE,
     ): String = buildString {
         append("The CLI failed to convert ")
         append(failedFiles.size)
@@ -125,7 +134,7 @@ internal class BugReportUrlBuilder(private val maxUrlLength: Int = DEFAULT_MAX_U
         append(succeeded)
         appendLine(" succeeded).")
         append("Error codes: ")
-        appendLine(failedFiles.distinctCodes().joinToString(separator = ", "))
+        appendLine(failedFiles.codeSummary(maxCodes = maxCodes))
         if (fileListOmitted) {
             appendLine()
             appendLine("File list omitted for URL length; paste it here from the saved error report.")
@@ -167,8 +176,15 @@ internal class BugReportUrlBuilder(private val maxUrlLength: Int = DEFAULT_MAX_U
         )
     }
 
-    private fun List<BugReportFailure>.distinctCodes(): List<String> =
-        map { it.errorCode.name }.distinct()
+    /**
+     * Lists the distinct error codes, keeping the first [maxCodes] and
+     * summarising the rest as `(+N more)`.
+     */
+    private fun List<BugReportFailure>.codeSummary(maxCodes: Int): String {
+        val codes = map { it.errorCode.name }.distinct()
+        if (codes.size <= maxCodes) return codes.joinToString(separator = ", ")
+        return codes.take(maxCodes).joinToString(separator = ", ") + " (+${codes.size - maxCodes} more)"
+    }
 
     companion object {
         private const val BASE_URL =
@@ -187,6 +203,12 @@ internal class BugReportUrlBuilder(private val maxUrlLength: Int = DEFAULT_MAX_U
          * the pre-filled body on the receiving end.
          */
         private const val DEFAULT_MAX_URL_LENGTH = 2000
+
+        /**
+         * Number of distinct error codes kept in the title and description
+         * when the url is still over the limit without the file list.
+         */
+        private const val TRUNCATED_MAX_CODES = 3
     }
 }
 
