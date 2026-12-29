@@ -1,6 +1,7 @@
 package dev.tonholo.s2c.parser
 
 import dev.tonholo.s2c.emitter.FormatConfig
+import dev.tonholo.s2c.io.matchesWhole
 import dev.tonholo.s2c.parser.config.TemplateConfig
 
 /**
@@ -92,13 +93,13 @@ data class ParserConfig(
      * Returns `true` when [fileName] matches any configured file exclusion pattern.
      */
     fun isFileExcluded(fileName: String): Boolean =
-        effectiveExcludePatterns.any { fileName.matches(it) }
+        effectiveExcludePatterns.any { it.matchesWhole(fileName) }
 
     /**
      * Returns `true` when [directoryName] matches any configured directory exclusion pattern.
      */
     fun isDirectoryExcluded(directoryName: String): Boolean =
-        effectiveExcludeDirPatterns.any { directoryName.matches(it) }
+        effectiveExcludeDirPatterns.any { it.matchesWhole(directoryName) }
 }
 
 private fun resolveExclusionPatterns(single: Regex?, patterns: List<Regex>): List<Regex> = when {

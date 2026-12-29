@@ -346,4 +346,22 @@ class ProcessorExclusionTest {
         assertTrue(combined.isFileExcluded("bb"))
         assertFalse(combined.isFileExcluded("ab"))
     }
+
+    @Test
+    fun `given ParserConfig with alternation exclusion patterns - when checked - then matches full names`() {
+        // Arrange
+        val config = testConfig(
+            excludePatterns = listOf("a|ab\\.svg".toRegex(), "c\\.svg".toRegex()),
+            excludeDirPatterns = listOf("a|ab".toRegex(), "v1|v10".toRegex()),
+        )
+
+        // Act & Assert
+        assertTrue(config.isFileExcluded("a"))
+        assertTrue(config.isFileExcluded("ab.svg"))
+        assertFalse(config.isFileExcluded("abc.svg"))
+        assertTrue(config.isDirectoryExcluded("a"))
+        assertTrue(config.isDirectoryExcluded("ab"))
+        assertTrue(config.isDirectoryExcluded("v10"))
+        assertFalse(config.isDirectoryExcluded("v2"))
+    }
 }
