@@ -18,9 +18,15 @@ class SourceDslFunctionalTest : GradleFunctionalTest() {
         </svg>
     """.trimIndent()
 
-    private fun configure(inputs: String) {
+    private fun configure(
+        inputs: String,
+        processor: String = "vectors",
+        destination: String = pkg,
+        persistent: Boolean = false,
+    ) {
         projectDir.resolve("build.gradle.kts").writeText(
             """
+            ${if (persistent) "@file:OptIn(dev.tonholo.s2c.annotations.DelicateSvg2ComposeApi::class)" else ""}
             plugins {
                 kotlin("multiplatform")
                 id("dev.tonholo.s2c")
@@ -29,13 +35,14 @@ class SourceDslFunctionalTest : GradleFunctionalTest() {
             kotlin { jvm() }
             svgToCompose {
                 processor {
-                    val vectors by creating {
+                    val $processor by creating {
                         $inputs
-                        destinationPackage("$pkg")
+                        destinationPackage("$destination")
                         recursive()
                         optimize(false)
                         icons {
                             noPreview()
+                            ${if (persistent) "persist()" else ""}
                             exclude("skip.*".toRegex())
                             excludeDir("drafts".toRegex())
                         }
@@ -129,6 +136,44 @@ class SourceDslFunctionalTest : GradleFunctionalTest() {
         writeSvg("second", "home.svg", svg.replace("black", "red"))
         assertTrue(message in runGradleAndFail(task).output)
         assertEquals(original, output.readText())
+    }
+
+    @Test
+    fun `removing a root deletes its generated icons`() {
+        assertRemovedRootIsCleaned(persistent = false)
+    }
+
+    @Test
+    fun `removing a root deletes its persistent icons`() {
+        assertRemovedRootIsCleaned(persistent = true)
+
+        // Persistent icons belong to the project once their processor is gone.
+        configure(
+            inputs = """source { directory(layout.projectDirectory.dir("second")) }""",
+            processor = "others",
+            destination = "$pkg.others",
+            persistent = true,
+        )
+        runGradle(task)
+        assertTrue(generatedSrcDir("$pkg.others").resolve("Logo.kt").exists())
+        assertTrue(generatedSrcDir(pkg).resolve("Home.kt").exists())
+    }
+
+    private fun assertRemovedRootIsCleaned(persistent: Boolean) {
+        writeSvg("first", "home.svg", svg)
+        writeSvg("second", "logo.svg", svg)
+        val first = """directory(layout.projectDirectory.dir("first"))"""
+        val second = """directory(layout.projectDirectory.dir("second"))"""
+        configure("source { $first; $second }", persistent = persistent)
+        runGradle(task)
+        val output = if (persistent) generatedSrcDir(pkg) else generatedBuildDir(pkg)
+        assertTrue(output.resolve("Home.kt").exists())
+        assertTrue(output.resolve("Logo.kt").exists())
+
+        configure("source { $first }", persistent = persistent)
+        runGradle(task)
+        assertTrue(output.resolve("Home.kt").exists())
+        assertFalse(output.resolve("Logo.kt").exists())
     }
 
     @Test

@@ -74,7 +74,7 @@ abstract class ProcessorConfiguration @Inject constructor(objectFactory: ObjectF
     }
 
     /**
-     * Sets the icons origin directory for the vectors.
+     * Sets the icons origin directory for the vectors, replacing the one set by an earlier call.
      * @param origin The icons origin directory.
      */
     @Deprecated(
@@ -82,7 +82,7 @@ abstract class ProcessorConfiguration @Inject constructor(objectFactory: ObjectF
         replaceWith = ReplaceWith("source { directory(origin) }"),
     )
     fun from(origin: Directory) {
-        source { directory(origin) }
+        sources().replaceOrigin(origin)
     }
 
     /**

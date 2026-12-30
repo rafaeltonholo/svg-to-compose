@@ -153,7 +153,7 @@ class IncrementalCacheFunctionalTest : GradleFunctionalTest() {
         val registryFile = projectDir.resolve("build/generated/svgToCompose/persistent-output-registry.properties")
         val props = Properties()
         registryFile.inputStream().use(props::load)
-        val existingOrigin = props.stringPropertyNames().single()
+        val existingOrigin = props.stringPropertyNames().single { !it.startsWith("processor:") }
         val existingOutput = props.getProperty(existingOrigin)
         props.setProperty(
             existingOrigin.replaceAfterLast('/', sourceFileName),

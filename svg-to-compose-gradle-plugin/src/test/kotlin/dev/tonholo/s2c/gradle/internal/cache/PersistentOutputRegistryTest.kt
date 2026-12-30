@@ -71,7 +71,7 @@ class PersistentOutputRegistryTest {
         // Arrange
         val registryFile = tempDir.resolve("persistent-output-registry.properties")
         val registry = PersistentOutputRegistry(registryFile)
-        registry.register("/path/to/a.svg", "/src/main/kotlin/A.kt")
+        registry.register("/path/to/a.svg", "/src/main/kotlin/A.kt", "icons")
         registry.register("/path/to/b.svg", "/src/main/kotlin/B.kt")
 
         // Act
@@ -81,6 +81,9 @@ class PersistentOutputRegistryTest {
         // Assert
         assertEquals("/src/main/kotlin/A.kt", reloaded.getOutput("/path/to/a.svg"))
         assertEquals("/src/main/kotlin/B.kt", reloaded.getOutput("/path/to/b.svg"))
+        assertEquals("icons", reloaded.getProcessor("/path/to/a.svg"))
+        assertNull(reloaded.getProcessor("/path/to/b.svg"))
+        assertEquals(setOf("/path/to/a.svg", "/path/to/b.svg"), reloaded.allEntries().keys)
     }
 
     @Test

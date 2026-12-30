@@ -15,6 +15,7 @@ import java.util.logging.Logger
  */
 internal class PersistentOutputRegistry(private val registryFile: File) {
     private val entries: MutableMap<String, String> = mutableMapOf()
+    private val processors: MutableMap<String, String> = mutableMapOf()
 
     init {
         if (registryFile.exists()) {
@@ -22,7 +23,8 @@ internal class PersistentOutputRegistry(private val registryFile: File) {
                 val props = Properties()
                 registryFile.inputStream().use { props.load(it) }
                 props.stringPropertyNames().forEach { key ->
-                    entries[key] = props.getProperty(key)
+                    val target = if (key.startsWith(PROCESSOR_PREFIX)) processors else entries
+                    target[key.removePrefix(PROCESSOR_PREFIX)] = props.getProperty(key)
                 }
             } catch (e: IOException) {
                 logger.warning(
@@ -38,30 +40,42 @@ internal class PersistentOutputRegistry(private val registryFile: File) {
         }
     }
 
-    fun register(origin: String, output: String) {
+    fun register(
+        origin: String,
+        output: String,
+        processor: String? = null,
+    ) {
         entries[origin] = output
+        if (processor == null) processors.remove(origin) else processors[origin] = processor
     }
 
     fun getOutput(origin: String): String? = entries[origin]
 
+    /** Returns the name of the processor that generated the output of [origin], if known. */
+    fun getProcessor(origin: String): String? = processors[origin]
+
     fun remove(origin: String) {
         entries.remove(origin)
+        processors.remove(origin)
     }
 
     fun allEntries(): Map<String, String> = entries.toMap()
 
     fun clear() {
         entries.clear()
+        processors.clear()
     }
 
     fun save() {
         registryFile.parentFile?.mkdirs()
         val props = Properties()
         entries.forEach { (key, value) -> props.setProperty(key, value) }
+        processors.forEach { (key, value) -> props.setProperty("$PROCESSOR_PREFIX$key", value) }
         registryFile.outputStream().use { props.store(it, "S2C Persistent Output Registry") }
     }
 
     companion object {
+        private const val PROCESSOR_PREFIX = "processor:"
         private val logger: Logger = Logger.getLogger(PersistentOutputRegistry::class.java.name)
     }
 }

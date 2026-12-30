@@ -65,6 +65,28 @@ class SourceConfigurationTest {
     }
 
     @Test
+    @Suppress("DEPRECATION")
+    fun `last from call wins without dropping source directories`() {
+        val declared = root.dir("declared")
+        val actual = root.dir("actual")
+        val config = processor().apply {
+            from(root.dir("default"))
+            source { directory(declared) }
+            from(actual)
+        }.sourceConfiguration.get()
+        assertEquals(listOf(declared, actual), config.directories.get())
+        assertEquals(setOf(declared.asFile, actual.asFile), config.directoryFiles.files)
+
+        // A directory that source {} also declares outlives the from() call that added it.
+        val both = processor().apply {
+            from(declared)
+            source { directory(declared) }
+            from(actual)
+        }.sourceConfiguration.get()
+        assertEquals(listOf(declared, actual), both.directories.get())
+    }
+
+    @Test
     fun `common sources are copied only when the processor declares none`() {
         val common = processor()
         common.source {

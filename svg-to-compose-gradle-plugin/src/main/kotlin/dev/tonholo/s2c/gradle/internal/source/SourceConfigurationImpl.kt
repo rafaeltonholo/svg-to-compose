@@ -64,11 +64,23 @@ internal class SourceConfigurationImpl(
             zips.get().map { RemoteSource.Archive(it) } +
             fontConfigs.map { it.toRemoteSource() }
 
+    // The directory added by the deprecated from(), unless source {} declares it too.
+    private var origin: Directory? = null
+
     override fun directory(directory: Directory) {
+        if (origin?.asFile == directory.asFile) origin = null
         if (directories.get().none { it.asFile == directory.asFile }) {
             directories.add(directory)
             directoryFiles.from(directory)
         }
+    }
+
+    /** Adds [directory] in place of the one from the previous call. Directories from `source {}` are kept. */
+    internal fun replaceOrigin(directory: Directory) {
+        val declared = directories.get() - setOfNotNull(origin)
+        origin = directory.takeIf { new -> declared.none { it.asFile == new.asFile } }
+        directories.set(declared + listOfNotNull(origin))
+        directoryFiles.setFrom(directories.get())
     }
 
     override fun url(url: String) {

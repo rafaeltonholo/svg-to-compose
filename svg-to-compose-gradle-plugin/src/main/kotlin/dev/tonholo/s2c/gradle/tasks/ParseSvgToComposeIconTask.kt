@@ -97,6 +97,19 @@ internal abstract class ParseSvgToComposeIconTask @Inject constructor(
     internal val configurationNames: List<String>
         get() = configurations.map { it.name }.sorted()
 
+    /**
+     * Tracks which directories each processor reads, so that adding or removing one runs a full rebuild.
+     * An incremental build cannot map a removed file to its output once its directory is gone.
+     * Paths are relative to the project to keep the build cache relocatable.
+     */
+    @get:Input
+    internal val sourceRoots: Map<String, List<String>>
+        get() = activeConfigurations.associate { configuration ->
+            configuration.name to configuration.sourceConfiguration.get().directories.get()
+                .map { it.asFile.relativeToOrSelf(projectLayout.projectDirectory.asFile).invariantSeparatorsPath }
+                .sorted()
+        }
+
     @get:Input
     internal abstract val maxParallelExecutions: Property<Int>
 
@@ -228,14 +241,15 @@ internal abstract class ParseSvgToComposeIconTask @Inject constructor(
         errors: MutableMap<Path, Throwable>,
         bridgeToken: String,
     ) {
-        val outputFiles = mutableMapOf<Path, Path>()
+        val outputFiles = mutableMapOf<String, MutableMap<Path, Path>>()
         try {
+            if (!inputChanges.isIncremental) deletePersistentOutputsOfRemovedRoots()
             activeConfigurations.forEach { configuration ->
                 processConfiguration(
                     configuration = configuration,
                     inputChanges = inputChanges,
                     errors = errors,
-                    outputFiles = outputFiles,
+                    outputFiles = outputFiles.getOrPut(configuration.name) { mutableMapOf() },
                     bridgeToken = bridgeToken,
                 )
             }
@@ -243,6 +257,27 @@ internal abstract class ParseSvgToComposeIconTask @Inject constructor(
             projectLayout.buildDirectory.dir(WORKER_RESULTS_FOLDER).get().asFile.deleteRecursively()
             updatePersistentOutputRegistry(activeConfigurations, outputFiles, registry)
             registry.save()
+        }
+    }
+
+    /**
+     * Deletes persistent outputs whose source directory was removed from the processor that generated them.
+     *
+     * Gradle only cleans [sourceDirectory] before a full rebuild, not persistent outputs. This runs before any
+     * processor generates files, because another processor may now read the same directory. Outputs of
+     * processors that no longer exist are kept.
+     */
+    private fun deletePersistentOutputsOfRemovedRoots() {
+        val persistentRoots = activeConfigurations
+            .filter { it.iconConfiguration.get().isCodeGenerationPersistent.orNull == true }
+            .associate { it.name to it.sourceConfiguration.get().localDirectoryPaths }
+        registry.allEntries().forEach { (origin, output) ->
+            val roots = persistentRoots[registry.getProcessor(origin)] ?: return@forEach
+            if (roots.ownerOf(origin.toPath()) == null) {
+                logger.output("Source directory of $origin was removed. Deleting generated file $output.")
+                fileManager.delete(output.toPath())
+                registry.remove(origin)
+            }
         }
     }
 
@@ -327,19 +362,16 @@ internal abstract class ParseSvgToComposeIconTask @Inject constructor(
 
     private fun updatePersistentOutputRegistry(
         activeConfigurations: List<ProcessorConfiguration>,
-        outputFiles: Map<Path, Path>,
+        outputFiles: Map<String, Map<Path, Path>>,
         registry: PersistentOutputRegistry,
     ) {
-        outputFiles.forEach { (origin, output) ->
-            val configForOrigin = activeConfigurations.firstOrNull { config ->
-                config.sourceConfiguration.get().localDirectoryPaths.ownerOf(origin) != null
+        activeConfigurations
+            .filter { it.iconConfiguration.orNull?.isCodeGenerationPersistent?.orNull == true }
+            .forEach { configuration ->
+                outputFiles[configuration.name].orEmpty().forEach { (origin, output) ->
+                    registry.register(origin.toString(), output.toString(), configuration.name)
+                }
             }
-            val isPersistent = configForOrigin?.iconConfiguration?.orNull
-                ?.isCodeGenerationPersistent?.orNull == true
-            if (isPersistent) {
-                registry.register(origin.toString(), output.toString())
-            }
-        }
     }
 
     private fun processFiles(
