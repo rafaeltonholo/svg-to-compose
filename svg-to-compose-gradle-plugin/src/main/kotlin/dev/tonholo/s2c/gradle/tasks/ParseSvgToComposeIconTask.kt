@@ -243,7 +243,7 @@ internal abstract class ParseSvgToComposeIconTask @Inject constructor(
     ) {
         val outputFiles = mutableMapOf<String, MutableMap<Path, Path>>()
         try {
-            if (!inputChanges.isIncremental) deletePersistentOutputsOfRemovedRoots()
+            if (!inputChanges.isIncremental) deleteStalePersistentOutputs()
             activeConfigurations.forEach { configuration ->
                 processConfiguration(
                     configuration = configuration,
@@ -261,20 +261,23 @@ internal abstract class ParseSvgToComposeIconTask @Inject constructor(
     }
 
     /**
-     * Deletes persistent outputs whose source directory was removed from the processor that generated them.
+     * Deletes persistent outputs whose source directory was removed from the processor that generated them, or
+     * that the same icon now generates at another path, such as after a nested source directory is added.
      *
      * Gradle only cleans [sourceDirectory] before a full rebuild, not persistent outputs. This runs before any
-     * processor generates files, because another processor may now read the same directory. Outputs of
-     * processors that no longer exist are kept.
+     * processor generates files, because another processor may now read the same directory or write the same
+     * path. Outputs of processors that no longer exist are kept.
      */
-    private fun deletePersistentOutputsOfRemovedRoots() {
-        val persistentRoots = activeConfigurations
+    private fun deleteStalePersistentOutputs() {
+        val persistentConfigurations = activeConfigurations
             .filter { it.iconConfiguration.get().isCodeGenerationPersistent.orNull == true }
-            .associate { it.name to it.sourceConfiguration.get().localDirectoryPaths }
+            .associateBy { it.name }
         registry.allEntries().forEach { (origin, output) ->
-            val roots = persistentRoots[registry.getProcessor(origin)] ?: return@forEach
-            if (roots.ownerOf(origin.toPath()) == null) {
-                logger.output("Source directory of $origin was removed. Deleting generated file $output.")
+            val configuration = persistentConfigurations[registry.getProcessor(origin)] ?: return@forEach
+            val source = configuration.sourceConfiguration.get().localDirectoryPaths.sourceFile(origin.toPath())
+            val currentOutput = source?.let { buildOutputFile(configuration, it.path, it.root) }
+            if (currentOutput?.toFile()?.absoluteFile != File(output).absoluteFile) {
+                logger.output("$origin no longer generates $output. Deleting the generated file.")
                 fileManager.delete(output.toPath())
                 registry.remove(origin)
             }

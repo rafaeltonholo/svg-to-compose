@@ -159,6 +159,28 @@ class SourceDslFunctionalTest : GradleFunctionalTest() {
         assertTrue(generatedSrcDir(pkg).resolve("Home.kt").exists())
     }
 
+    @Test
+    fun `adding a nested root moves its persistent icons`() {
+        writeSvg("icons/nav", "home.svg", svg)
+        writeSvg("icons/nav", "logo.svg", svg)
+        writeSvg("icons", "menu.svg", svg)
+        val icons = """directory(layout.projectDirectory.dir("icons"))"""
+        val nested = """directory(layout.projectDirectory.dir("icons/nav"))"""
+        configure("source { $icons }", persistent = true)
+        runGradle(task)
+        val output = generatedSrcDir(pkg)
+        assertTrue(output.resolve("nav/Home.kt").exists())
+        assertTrue(output.resolve("nav/Logo.kt").exists())
+
+        configure("source { $icons; $nested }", persistent = true)
+        runGradle(task)
+        assertTrue(output.resolve("Home.kt").exists())
+        assertTrue(output.resolve("Logo.kt").exists())
+        assertTrue(output.resolve("Menu.kt").exists())
+        assertFalse(output.resolve("nav/Home.kt").exists())
+        assertFalse(output.resolve("nav/Logo.kt").exists())
+    }
+
     private fun assertRemovedRootIsCleaned(persistent: Boolean) {
         writeSvg("first", "home.svg", svg)
         writeSvg("second", "logo.svg", svg)
