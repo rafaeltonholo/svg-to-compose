@@ -130,7 +130,7 @@ SVG/AVG files should be processed and converted.
 svgToCompose {
     processor {
         val icons by creating {
-            from(layout.projectDirectory.dir("src/main/resources/icons"))
+            source { directory(layout.projectDirectory.dir("src/main/resources/icons")) }
             destinationPackage("com.example.app.ui.icons")
             optimize(true)
             recursive()
@@ -165,17 +165,48 @@ svgToCompose {
         }
 
         val outlinedIcons by creating {
-            from(layout.projectDirectory.dir("src/main/resources/icons/outlined"))
+            source { directory(layout.projectDirectory.dir("src/main/resources/icons/outlined")) }
             destinationPackage("com.example.app.ui.icons.outlined")
         }
 
         val filledIcons by creating {
-            from(layout.projectDirectory.dir("src/main/resources/icons/filled"))
+            source { directory(layout.projectDirectory.dir("src/main/resources/icons/filled")) }
             destinationPackage("com.example.app.ui.icons.filled")
         }
     }
 }
 ```
+
+#### Icon sources
+
+A processor can combine multiple directories and remote declarations. Repeated
+`source` blocks accumulate inputs. A processor inherits all sources from
+`common` only if it declares none of its own.
+
+```kotlin
+source {
+    directory(layout.projectDirectory.dir("icons"))
+    directory(layout.projectDirectory.dir("logos"))
+    url("https://example.org/home.svg")
+    zip("https://example.org/icons.zip")
+    font { css("https://example.org/icons.css") }
+    font {
+        file("https://example.org/icons.ttf")
+        mapping("https://example.org/glyphs.json")
+    }
+}
+```
+
+Remote declarations accept HTTP and HTTPS. Gradle validates and tracks them
+as inputs. Only local directories generate icons in this version.
+
+| Source option | Input |
+| --- | --- |
+| `directory(Directory)` | Local SVG and Android vector XML files |
+| `url(String)` | One remote SVG or XML file |
+| `zip(String)` | Remote archive of icons |
+| `font { css(String) }` | Font stylesheet with glyph rules (preferred) |
+| `font { file(String); mapping(String) }` | Font file and separate glyph mapping |
 
 #### Configuration Options
 
@@ -185,7 +216,8 @@ svgToCompose {
 
 **Processor Configuration**
 
-- **from(Directory)**: Specifies the directory containing the SVG/AVG icons.
+- `source { ... }` declares [icon sources](#icon-sources).
+- `from(Directory)` is deprecated. Use `source { directory(...) }` instead.
 - **destinationPackage(String)**: The package where the generated `ImageVector`
   objects will reside.
 - **optimize(Boolean)**: Enables optimization of the generated code.

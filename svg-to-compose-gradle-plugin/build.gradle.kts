@@ -87,6 +87,7 @@ dependencies {
     implementation(libs.org.jetbrains.kotlin.gradle.plugin)
     implementation(libs.com.squareup.okio)
     implementation(projects.svgToCompose)
+    implementation(projects.svgToComposeRemote)
     testImplementation(kotlin("test"))
     "functionalTestImplementation"(libs.org.junit.jupiter)
     "functionalTestImplementation"(kotlin("test"))

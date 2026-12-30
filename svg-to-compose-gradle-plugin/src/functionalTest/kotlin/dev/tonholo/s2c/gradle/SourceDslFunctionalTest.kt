@@ -1,0 +1,145 @@
+package dev.tonholo.s2c.gradle
+
+import dev.tonholo.s2c.gradle.common.GradleFunctionalTest
+import org.gradle.testkit.runner.TaskOutcome
+import org.junit.jupiter.api.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
+import kotlin.test.assertTrue
+
+class SourceDslFunctionalTest : GradleFunctionalTest() {
+    override val tempDirPrefix = "s2c-source-test"
+    private val task = "parseSvgToComposeIcon"
+    private val pkg = "test.icons"
+    private val svg = """
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+          <circle cx="12" cy="12" r="10" fill="black"/>
+        </svg>
+    """.trimIndent()
+
+    private fun configure(inputs: String) {
+        projectDir.resolve("build.gradle.kts").writeText(
+            """
+            plugins {
+                kotlin("multiplatform")
+                id("dev.tonholo.s2c")
+            }
+            repositories { mavenCentral() }
+            kotlin { jvm() }
+            svgToCompose {
+                processor {
+                    val vectors by creating {
+                        $inputs
+                        destinationPackage("$pkg")
+                        recursive()
+                        optimize(false)
+                        icons {
+                            noPreview()
+                            exclude("skip.*".toRegex())
+                            excludeDir("drafts".toRegex())
+                        }
+                    }
+                }
+            }
+            """.trimIndent(),
+        )
+    }
+
+    @Test
+    fun `directory generates the same code as from`() {
+        writeSvg("icons", "home.svg", svg)
+        configure("""from(layout.projectDirectory.dir("icons"))""")
+        runGradle(task)
+        val output = generatedBuildDir(pkg).resolve("Home.kt")
+        val legacy = output.readText()
+        assertTrue("ImageVector" in legacy)
+        configure("""source { directory(layout.projectDirectory.dir("icons")) }""")
+        runGradle(task, "--rerun-tasks")
+        assertEquals(legacy, output.readText())
+    }
+
+    @Test
+    fun `multiple roots apply filters and incremental changes relative to each root`() {
+        configure(
+            """
+            source {
+                directory(layout.projectDirectory.dir("first"))
+                directory(layout.projectDirectory.dir("second"))
+            }
+            """.trimIndent(),
+        )
+        val roots = listOf("first", "second")
+        roots.forEach {
+            writeSvg("$it/$it", "home.svg", svg)
+            writeSvg("$it/$it", "old.svg", svg)
+            writeSvg("$it/$it", "skip.svg", svg)
+            writeSvg("$it/drafts", "$it.svg", svg)
+        }
+        runGradle(task)
+        val output = generatedBuildDir(pkg)
+        val originals = roots.associateWith {
+            assertFalse(output.resolve("$it/Skip.kt").exists())
+            assertFalse(output.resolve("drafts").exists())
+            assertTrue(output.resolve("$it/Old.kt").exists())
+            output.resolve("$it/Home.kt").readText().also { code -> assertTrue("package $pkg.$it" in code) }
+        }
+        roots.forEach {
+            writeSvg("$it/$it", "home.svg", svg.replace("black", "red"))
+            writeSvg("$it/$it", "new.svg", svg)
+            writeSvg("$it/$it", "skip-more.svg", svg)
+            writeSvg("$it/drafts", "other.svg", svg)
+            assertTrue(projectDir.resolve("$it/$it/old.svg").delete())
+        }
+        val result = runGradle(task, info = true)
+        assertFalse("Non-incremental build for configuration" in result.output)
+        roots.forEach {
+            assertNotEquals(originals[it], output.resolve("$it/Home.kt").readText())
+            assertTrue(output.resolve("$it/New.kt").exists())
+            assertFalse(output.resolve("$it/Old.kt").exists())
+            assertFalse(output.resolve("$it/SkipMore.kt").exists())
+            assertFalse(output.resolve("drafts").exists())
+        }
+    }
+
+    @Test
+    fun `remote and mixed inputs reuse configuration cache`() {
+        writeSvg("icons", "home.svg", svg)
+        listOf("", """directory(layout.projectDirectory.dir("icons"))""").forEach { local ->
+            configure(
+                """
+                source {
+                    $local
+                    url("https://example.org/icon.svg")
+                    zip("https://example.org/icons.zip")
+                    font { css("https://example.org/icons.css") }
+                    font {
+                        file("https://example.org/font.ttf")
+                        mapping("https://example.org/map.json")
+                    }
+                }
+                """.trimIndent(),
+            )
+            val first = runGradle(task, "--configuration-cache")
+            assertTaskOutcome(first, ":$task", TaskOutcome.SUCCESS)
+            assertTrue("Configuration cache entry stored" in first.output)
+            val second = runGradle(task, "--configuration-cache")
+            assertTrue("Reusing configuration cache" in second.output)
+            assertEquals(local.isNotEmpty(), generatedBuildDir(pkg).resolve("Home.kt").exists())
+        }
+    }
+
+    @Test
+    fun `invalid declarations fail configuration`() {
+        mapOf(
+            "" to "at least one source",
+            """source { font { file("https://example.org/icons.ttf") } }""" to "file() and mapping() together",
+            """source { url(" ") }""" to "URL cannot be blank",
+        ).forEach { (inputs, message) ->
+            configure(inputs)
+            val output = runGradleAndFail(task).output
+            assertTrue("svgToCompose.processor.vectors.source" in output)
+            assertTrue(message in output)
+        }
+    }
+}
