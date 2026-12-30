@@ -275,4 +275,207 @@ class VectorFileEligibilityTest {
         assertTrue(upperXml.hasVectorFileExtension(ignoreCase = true))
         assertFalse(upperPng.hasVectorFileExtension(ignoreCase = true))
     }
+
+    @Test
+    fun `given empty exclude lists - when isEligibleForProcessing - then returns true`() {
+        // Arrange
+        val path = "/icons/nested/icon.svg".toPath()
+
+        // Act
+        val eligible = path.isEligibleForProcessing(
+            root = iconsRoot,
+            recursive = true,
+            maxDepth = null,
+            exclude = emptyList(),
+            excludeDir = emptyList(),
+        )
+
+        // Assert
+        assertTrue(eligible)
+    }
+
+    @Test
+    fun `given single-item exclude lists - when isEligibleForProcessing - then matches single-regex behavior`() {
+        // Arrange
+        val excludedByFile = "/icons/icon_fill.svg".toPath()
+        val excludedByDir = "/icons/drafts/icon.svg".toPath()
+        val kept = "/icons/outlined/icon.svg".toPath()
+        val exclude = listOf(".*_fill\\.svg".toRegex())
+        val excludeDir = listOf("drafts".toRegex())
+
+        // Act & Assert
+        assertFalse(
+            excludedByFile.isEligibleForProcessing(
+                root = iconsRoot,
+                recursive = true,
+                maxDepth = null,
+                exclude = exclude,
+                excludeDir = excludeDir,
+            ),
+        )
+        assertFalse(
+            excludedByDir.isEligibleForProcessing(
+                root = iconsRoot,
+                recursive = true,
+                maxDepth = null,
+                exclude = exclude,
+                excludeDir = excludeDir,
+            ),
+        )
+        assertTrue(
+            kept.isEligibleForProcessing(
+                root = iconsRoot,
+                recursive = true,
+                maxDepth = null,
+                exclude = exclude,
+                excludeDir = excludeDir,
+            ),
+        )
+    }
+
+    @Test
+    fun `given multiple exclude patterns requiring full-match backtracking - when isEligibleForProcessing - then excludes matching files`() {
+        // Arrange
+        val exclude = listOf("a|ab\\.svg".toRegex(), ".*?_draft.*?".toRegex())
+
+        // Act & Assert
+        assertFalse(
+            "/icons/ab.svg".toPath().isEligibleForProcessing(
+                root = iconsRoot,
+                recursive = true,
+                maxDepth = null,
+                exclude = exclude,
+            ),
+        )
+        assertFalse(
+            "/icons/ic_draft_v2.svg".toPath().isEligibleForProcessing(
+                root = iconsRoot,
+                recursive = true,
+                maxDepth = null,
+                exclude = exclude,
+            ),
+        )
+        assertTrue(
+            "/icons/ac.svg".toPath().isEligibleForProcessing(
+                root = iconsRoot,
+                recursive = true,
+                maxDepth = null,
+                exclude = exclude,
+            ),
+        )
+    }
+
+    @Test
+    fun `given multiple exclude patterns with capture backreferences - when isEligibleForProcessing - then isolates capture groups per pattern`() {
+        // Arrange
+        val exclude = listOf("(a)\\1\\.svg".toRegex(), "(b)\\1\\.svg".toRegex())
+
+        // Act & Assert
+        assertFalse(
+            "/icons/aa.svg".toPath().isEligibleForProcessing(
+                root = iconsRoot,
+                recursive = true,
+                maxDepth = null,
+                exclude = exclude,
+            ),
+        )
+        assertFalse(
+            "/icons/bb.svg".toPath().isEligibleForProcessing(
+                root = iconsRoot,
+                recursive = true,
+                maxDepth = null,
+                exclude = exclude,
+            ),
+        )
+        assertTrue(
+            "/icons/ab.svg".toPath().isEligibleForProcessing(
+                root = iconsRoot,
+                recursive = true,
+                maxDepth = null,
+                exclude = exclude,
+            ),
+        )
+    }
+
+    @Test
+    fun `given multiple excludeDir patterns requiring full-match backtracking - when isEligibleForProcessing - then excludes matching dirs`() {
+        // Arrange
+        val excludeDir = listOf("a|ab".toRegex(), "v1|v10".toRegex())
+
+        // Act & Assert
+        assertFalse(
+            "/icons/ab/icon.svg".toPath().isEligibleForProcessing(
+                root = iconsRoot,
+                recursive = true,
+                maxDepth = null,
+                excludeDir = excludeDir,
+            ),
+        )
+        assertFalse(
+            "/icons/v10/deep/icon.svg".toPath().isEligibleForProcessing(
+                root = iconsRoot,
+                recursive = true,
+                maxDepth = null,
+                excludeDir = excludeDir,
+            ),
+        )
+        assertTrue(
+            "/icons/v2/icon.svg".toPath().isEligibleForProcessing(
+                root = iconsRoot,
+                recursive = true,
+                maxDepth = null,
+                excludeDir = excludeDir,
+            ),
+        )
+    }
+
+    @Test
+    fun `given multiple excludeDir patterns with capture backreferences - when isEligibleForProcessing - then isolates capture groups per pattern`() {
+        // Arrange
+        val excludeDir = listOf("(a)\\1".toRegex(), "(b)\\1".toRegex())
+
+        // Act & Assert
+        assertFalse(
+            "/icons/aa/icon.svg".toPath().isEligibleForProcessing(
+                root = iconsRoot,
+                recursive = true,
+                maxDepth = null,
+                excludeDir = excludeDir,
+            ),
+        )
+        assertFalse(
+            "/icons/bb/icon.svg".toPath().isEligibleForProcessing(
+                root = iconsRoot,
+                recursive = true,
+                maxDepth = null,
+                excludeDir = excludeDir,
+            ),
+        )
+        assertTrue(
+            "/icons/ab/icon.svg".toPath().isEligibleForProcessing(
+                root = iconsRoot,
+                recursive = true,
+                maxDepth = null,
+                excludeDir = excludeDir,
+            ),
+        )
+    }
+
+    @Test
+    fun `given root name matching one of multiple excludeDir patterns - when isEligibleForProcessing - then returns true`() {
+        // Arrange
+        val path = "/icons/icon.svg".toPath()
+        val excludeDir = listOf("icons".toRegex(), "drafts".toRegex())
+
+        // Act
+        val eligible = path.isEligibleForProcessing(
+            root = iconsRoot,
+            recursive = true,
+            maxDepth = null,
+            excludeDir = excludeDir,
+        )
+
+        // Assert
+        assertTrue(eligible)
+    }
 }

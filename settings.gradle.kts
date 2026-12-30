@@ -26,8 +26,10 @@ include(
     ":docs",
     ":svg-to-compose",
     ":svg-to-compose-gradle-plugin",
+    ":svg-to-compose-plugin-core",
     ":svg-to-compose-remote",
 )
+project(":svg-to-compose-plugin-core").projectDir = file("modules/plugin/core")
 project(":svg-to-compose-remote").projectDir = file("modules/remote")
 
 includeBuild("website")

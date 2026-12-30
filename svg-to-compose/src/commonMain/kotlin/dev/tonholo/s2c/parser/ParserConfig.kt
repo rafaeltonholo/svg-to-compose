@@ -1,6 +1,7 @@
 package dev.tonholo.s2c.parser
 
 import dev.tonholo.s2c.emitter.FormatConfig
+import dev.tonholo.s2c.extensions.matchesWhole
 import dev.tonholo.s2c.parser.config.TemplateConfig
 
 /**
@@ -48,6 +49,12 @@ import dev.tonholo.s2c.parser.config.TemplateConfig
  * inheriting unspecified values from `.editorconfig`.
  * @property template optional template configuration for output customization.
  * When `null`, the processor will attempt auto-discovery of `s2c.template.toml`.
+ * @property excludePatterns independent regex patterns excluding icons by file name.
+ * Evaluated individually so full-match backtracking and per-pattern capture references
+ * remain isolated. Takes effect alongside [exclude].
+ * @property excludeDirPatterns independent regex patterns matched against directory segments
+ * in a file's path. Evaluated individually so full-match backtracking and per-pattern capture
+ * references remain isolated. Takes effect alongside [excludeDir].
  */
 data class ParserConfig(
     val pkg: String,
@@ -65,4 +72,43 @@ data class ParserConfig(
     val formatConfig: FormatConfig? = null,
     val formatOverrides: FormatConfig.Overrides? = null,
     val template: TemplateConfig? = null,
-)
+    val excludePatterns: List<Regex> = emptyList(),
+    val excludeDirPatterns: List<Regex> = emptyList(),
+) {
+    /**
+     * All effective file exclusion patterns, resolving [excludePatterns] and the
+     * single-pattern [exclude] regex without duplicating a shared instance.
+     */
+    val effectiveExcludePatterns: List<Regex>
+        get() = resolveExclusionPatterns(single = exclude, patterns = excludePatterns)
+
+    /**
+     * All effective directory exclusion patterns, resolving [excludeDirPatterns] and
+     * the single-pattern [excludeDir] regex without duplicating a shared instance.
+     */
+    val effectiveExcludeDirPatterns: List<Regex>
+        get() = resolveExclusionPatterns(single = excludeDir, patterns = excludeDirPatterns)
+
+    /**
+     * Returns `true` when [fileName] matches any configured file exclusion pattern.
+     */
+    fun isFileExcluded(fileName: String): Boolean =
+        effectiveExcludePatterns.any { it.matchesWhole(fileName) }
+
+    /**
+     * Returns `true` when [directoryName] matches any configured directory exclusion pattern.
+     */
+    fun isDirectoryExcluded(directoryName: String): Boolean =
+        effectiveExcludeDirPatterns.any { it.matchesWhole(directoryName) }
+}
+
+private fun resolveExclusionPatterns(single: Regex?, patterns: List<Regex>): List<Regex> = when {
+    patterns.isEmpty() -> listOfNotNull(single)
+
+    single == null || single in patterns -> patterns
+
+    else -> buildList(patterns.size + 1) {
+        add(single)
+        addAll(patterns)
+    }
+}

@@ -23,3 +23,40 @@ interface FileFinder {
         excludeDir: Regex? = null,
     ): List<Path>
 }
+
+/**
+ * Finds SVG or XML files to process within a given directory while evaluating
+ * multiple [exclude] and [excludeDir] patterns independently.
+ *
+ * Delegates single-pattern and empty-pattern calls directly to [FileFinder.findFilesToProcess]
+ * to preserve existing single-[Regex] behavior, and applies independent multi-pattern
+ * filtering via [Path.isEligibleForProcessing] when more than one pattern is supplied.
+ */
+fun FileFinder.findFilesToProcess(
+    from: Path,
+    recursive: Boolean,
+    maxDepth: Int?,
+    exclude: List<Regex>,
+    excludeDir: List<Regex> = emptyList(),
+): List<Path> {
+    val discovered = findFilesToProcess(
+        from = from,
+        recursive = recursive,
+        maxDepth = maxDepth,
+        exclude = exclude.singleOrNull(),
+        excludeDir = excludeDir.singleOrNull(),
+    )
+    return if (exclude.size > 1 || excludeDir.size > 1) {
+        discovered.filter { path ->
+            path.isEligibleForProcessing(
+                root = from,
+                recursive = recursive,
+                maxDepth = maxDepth,
+                exclude = exclude,
+                excludeDir = excludeDir,
+            )
+        }
+    } else {
+        discovered
+    }
+}

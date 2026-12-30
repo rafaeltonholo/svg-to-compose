@@ -21,6 +21,7 @@ import dev.tonholo.s2c.io.DefaultTempFileWriter
 import dev.tonholo.s2c.io.FileManager
 import dev.tonholo.s2c.io.IconWriter
 import dev.tonholo.s2c.io.TempFileWriter
+import dev.tonholo.s2c.io.findFilesToProcess
 import dev.tonholo.s2c.logger.Logger
 import dev.tonholo.s2c.optimizer.OptimizerFactory
 import dev.tonholo.s2c.output.ConversionEvent
@@ -123,11 +124,11 @@ class Processor(
                 filePath = filePath,
                 recursive = recursive,
                 maxDepth = maxDepth,
-                exclude = config.exclude,
-                excludeDir = config.excludeDir,
+                excludePatterns = config.effectiveExcludePatterns,
+                excludeDirPatterns = config.effectiveExcludeDirPatterns,
             )
         } else {
-            val isExcluded = config.exclude?.let(filePath.name::matches) ?: false
+            val isExcluded = config.isFileExcluded(filePath.name)
             if (isExcluded) {
                 logger.output("File in excluded list. Skipping parse.")
                 return emptyList()
@@ -291,8 +292,8 @@ class Processor(
         filePath: Path,
         recursive: Boolean,
         maxDepth: Int,
-        exclude: Regex? = null,
-        excludeDir: Regex? = null,
+        excludePatterns: List<Regex> = emptyList(),
+        excludeDirPatterns: List<Regex> = emptyList(),
     ): List<Path> = buildList {
         if (outputPath.isDirectory.not()) {
             logger.printEmpty()
@@ -312,8 +313,8 @@ class Processor(
             from = filePath,
             recursive = recursive,
             maxDepth = maxDepth,
-            exclude = exclude,
-            excludeDir = excludeDir,
+            exclude = excludePatterns,
+            excludeDir = excludeDirPatterns,
         )
 
         logger.verbose("svg/xml files = $imageFiles")
