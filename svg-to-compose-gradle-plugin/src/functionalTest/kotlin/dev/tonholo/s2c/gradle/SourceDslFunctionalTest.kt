@@ -103,6 +103,35 @@ class SourceDslFunctionalTest : GradleFunctionalTest() {
     }
 
     @Test
+    fun `icons from different roots cannot generate the same file`() {
+        configure(
+            """
+            source {
+                directory(layout.projectDirectory.dir("first"))
+                directory(layout.projectDirectory.dir("second"))
+            }
+            """.trimIndent(),
+        )
+        writeSvg("first", "home.svg", svg)
+        writeSvg("second", "home.svg", svg.replace("black", "red"))
+        val output = generatedBuildDir(pkg).resolve("Home.kt")
+        val message = "Multiple sources in processor 'vectors' generate the same file"
+
+        assertTrue(message in runGradleAndFail(task).output)
+        assertFalse(output.exists())
+
+        val duplicate = projectDir.resolve("second/home.svg")
+        assertTrue(duplicate.delete())
+        runGradle(task)
+        val original = output.readText()
+
+        // Only the new icon changes here; it collides with the unchanged one.
+        writeSvg("second", "home.svg", svg.replace("black", "red"))
+        assertTrue(message in runGradleAndFail(task).output)
+        assertEquals(original, output.readText())
+    }
+
+    @Test
     fun `remote and mixed inputs reuse configuration cache`() {
         writeSvg("icons", "home.svg", svg)
         listOf("", """directory(layout.projectDirectory.dir("icons"))""").forEach { local ->

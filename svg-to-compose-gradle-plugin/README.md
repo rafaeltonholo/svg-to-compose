@@ -200,6 +200,9 @@ source {
 Remote declarations accept HTTP and HTTPS. Gradle validates and tracks them
 as inputs. Only local directories generate icons in this version.
 
+The build fails when icons from different directories of one processor would
+generate the same file, such as `icons/home.svg` and `logos/home.svg`.
+
 | Source option | Input |
 | --- | --- |
 | `directory(Directory)` | Local SVG and Android vector XML files |

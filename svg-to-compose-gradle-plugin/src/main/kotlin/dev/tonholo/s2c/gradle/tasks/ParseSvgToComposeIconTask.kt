@@ -176,6 +176,7 @@ internal abstract class ParseSvgToComposeIconTask @Inject constructor(
         SvgToComposeContextProvider.initializeWith(config = GradleS2cConfig(logger = Logging.getLogger(javaClass)))
         try {
             logger.setLogLevel(if (silent) LogLevel.QUIET else logLevel.get())
+            activeConfigurations.forEach(::checkOutputCollisions)
             val errors = mutableMapOf<Path, Throwable>()
             processConfigurationsAndSaveRegistry(
                 inputChanges = inputChanges,
@@ -194,6 +195,28 @@ internal abstract class ParseSvgToComposeIconTask @Inject constructor(
             SvgToComposeContextProvider.reset()
             S2cWorkerBridge.unregister(bridgeToken)
             processor.dispose()
+        }
+    }
+
+    /**
+     * Fails when icons from different source directories of [configuration] generate the same file.
+     *
+     * Scans every source directory, even in incremental builds, because a changed icon can collide with
+     * an unchanged one.
+     */
+    private fun checkOutputCollisions(configuration: ProcessorConfiguration) {
+        if (configuration.sourceConfiguration.get().localDirectoryPaths.size < 2) return
+        val collisions = findAllFiles(configuration, fileManager)
+            .groupBy { (path, root) -> buildOutputFile(configuration, path, root) }
+            .filterValues { files -> files.distinctBy { it.root }.size > 1 }
+        if (collisions.isNotEmpty()) {
+            throw ExitProgramException(
+                errorCode = ErrorCode.GradlePluginError,
+                collisions.entries.joinToString(
+                    separator = "\n",
+                    prefix = "Multiple sources in processor '${configuration.name}' generate the same file:\n",
+                ) { (output, files) -> "\t- $output: ${files.joinToString { it.path.toString() }}" },
+            )
         }
     }
 
@@ -250,16 +273,7 @@ internal abstract class ParseSvgToComposeIconTask @Inject constructor(
                 fileManager.delete(outputPath.toPath())
                 registry.remove(removedPath.toString())
             } else {
-                val outputDir = buildOutput(
-                    configuration = configuration,
-                    recursive = configuration.recursive.get(),
-                    path = removedPath,
-                    parent = parent,
-                )
-                val baseName = removedPath.name.substringBeforeLast('.')
-                val iconConfig = configuration.iconConfiguration.get()
-                val mappedName = iconConfig.mapIconNameTo.orNull?.invoke(baseName) ?: baseName
-                val outputFile = outputDir / "${mappedName.pascalCase()}.kt"
+                val outputFile = buildOutputFile(configuration, removedPath, parent)
                 if (fileManager.exists(outputFile)) {
                     logger.output("Deleted origin file detected. Deleting generated file $outputFile.")
                     fileManager.delete(outputFile)
@@ -357,14 +371,14 @@ internal abstract class ParseSvgToComposeIconTask @Inject constructor(
                 queue = workerExecutor.noIsolation()
                 chunk.forEachIndexed { index, (path, parent) ->
                     val globalIndex = chunkIndex * chunkSize + index
-                    val output = buildOutput(configuration, recursive, path, parent)
+                    val outputFile = buildOutputFile(configuration, path, parent)
                     val destinationPackage = buildDestinationPackage(configuration, recursive, path, parent)
                     val resultFile = File(resultsDir, "result-$globalIndex.properties")
                     // Pre-compute file output to avoid passing non-serializable icon name mapper to workers
                     queue.submit(
                         path,
                         iconConfiguration,
-                        output,
+                        outputFile,
                         destinationPackage,
                         configuration,
                         resultFile,
@@ -390,18 +404,15 @@ internal abstract class ParseSvgToComposeIconTask @Inject constructor(
     private fun WorkQueue.submit(
         path: Path,
         iconConfiguration: IconParserConfigurationImpl,
-        output: Path,
+        outputFile: Path,
         destinationPackage: String,
         configuration: ProcessorConfiguration,
         resultFile: File,
         bridgeToken: String,
     ) {
-        val baseName = path.name.substringBeforeLast('.')
-        val mappedName = iconConfiguration.mapIconNameTo.orNull?.invoke(baseName) ?: baseName
-        val finalFile = (output / "${mappedName.pascalCase()}.kt").toFile()
         submit(IconParsingWorkAction::class.java) {
             inputFilePath.set(path.toFile().absolutePath)
-            outputDirPath.set(finalFile.absolutePath)
+            outputDirPath.set(outputFile.toFile().absolutePath)
             this.destinationPackage.set(destinationPackage)
             this.recursive.set(false) // recursive handled at plugin level
             maxDepth.set(configuration.maxDepth.get())
@@ -422,20 +433,21 @@ internal abstract class ParseSvgToComposeIconTask @Inject constructor(
         }
     }
 
-    private fun buildOutput(
+    private fun buildOutputFile(
         configuration: ProcessorConfiguration,
-        recursive: Boolean,
         path: Path,
         parent: Path,
-    ): Path = requireNotNull(outputDirectories[configuration.name])
-        .toOkioPath()
-        .let { output ->
-            if (recursive && path.parent != parent) {
-                (output / path.relativeTo(parent)).parent
-            } else {
-                null
-            } ?: output
-        }
+    ): Path {
+        val output = requireNotNull(outputDirectories[configuration.name]).toOkioPath()
+        val outputDir = if (configuration.recursive.get() && path.parent != parent) {
+            (output / path.relativeTo(parent)).parent
+        } else {
+            null
+        } ?: output
+        val baseName = path.name.substringBeforeLast('.')
+        val mappedName = configuration.iconConfiguration.get().mapIconNameTo.orNull?.invoke(baseName) ?: baseName
+        return outputDir / "${mappedName.pascalCase()}.kt"
+    }
 
     private fun buildDestinationPackage(
         configuration: ProcessorConfiguration,
