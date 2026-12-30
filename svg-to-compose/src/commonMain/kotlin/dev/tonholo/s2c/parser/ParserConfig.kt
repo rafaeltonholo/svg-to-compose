@@ -1,7 +1,7 @@
 package dev.tonholo.s2c.parser
 
 import dev.tonholo.s2c.emitter.FormatConfig
-import dev.tonholo.s2c.io.matchesWhole
+import dev.tonholo.s2c.extensions.matchesWhole
 import dev.tonholo.s2c.parser.config.TemplateConfig
 
 /**

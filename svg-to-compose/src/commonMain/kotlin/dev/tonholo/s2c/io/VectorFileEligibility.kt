@@ -1,6 +1,7 @@
 package dev.tonholo.s2c.io
 
 import dev.tonholo.s2c.domain.FileType
+import dev.tonholo.s2c.extensions.matchesWhole
 import okio.Path
 
 /**
@@ -88,13 +89,3 @@ private fun Path.isInExcludedDir(root: Path, excludeDir: List<Regex>): Boolean {
     }
     return false
 }
-
-/**
- * Full-string match that behaves the same on every target. On Kotlin/JS,
- * [Regex.matches] takes the first alternative that matches and does not
- * backtrack to reach the end of the input, so `a|ab` rejects `ab`. The end
- * anchor forces that backtracking. The group is non-capturing, so capture
- * numbering and backreferences are unchanged.
- */
-internal fun Regex.matchesWhole(input: String): Boolean =
-    Regex("(?:$pattern)$", options).matches(input)
