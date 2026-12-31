@@ -5,13 +5,14 @@ on:
     paths:
       - '.mcp.json'
       - 'mcp.json'
-      - '.cursor/**'
-      - '.claude/**'
-      - '.codex/**'
+      - '**/.cursor/**'
+      - '**/.claude/**'
+      - '**/.codex/**'
       - '.vscode/mcp.json'
-      - '.rulesync/**'
-      - 'AGENTS.md'
-      - 'CLAUDE.md'
+      - '.ai/**'
+      - '**/AGENTS.md'
+      - '**/CLAUDE.md'
+      - '**/SKILL.md'
       - '.cursorrules'
       - '.github/workflows/agent-config-guard.yml'
 
@@ -23,8 +24,20 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
+        with:
+          persist-credentials: false
       - name: Scan AI coding agent configs
         uses: vovanmix-oss/agent-config-guard@8cf5035e38553d32e12a6f720b2a49f7e9fe479a # v0.1.2
         with:
           path: '.'
           fail-on: 'error'
+      - name: Enforce warning threshold on root .mcp.json
+        uses: vovanmix-oss/agent-config-guard@8cf5035e38553d32e12a6f720b2a49f7e9fe479a # v0.1.2
+        with:
+          path: '.mcp.json'
+          fail-on: 'warning'
+      - name: Enforce warning threshold on canonical .ai/mcp/mcp-config.json
+        uses: vovanmix-oss/agent-config-guard@8cf5035e38553d32e12a6f720b2a49f7e9fe479a # v0.1.2
+        with:
+          path: '.ai/mcp/mcp-config.json'
+          fail-on: 'warning'
