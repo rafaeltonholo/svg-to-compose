@@ -23,6 +23,7 @@ class SourceDslFunctionalTest : GradleFunctionalTest() {
         processor: String = "vectors",
         destination: String = pkg,
         persistent: Boolean = false,
+        nameMapper: String = "",
     ) {
         projectDir.resolve("build.gradle.kts").writeText(
             """
@@ -43,6 +44,7 @@ class SourceDslFunctionalTest : GradleFunctionalTest() {
                         icons {
                             noPreview()
                             ${if (persistent) "persist()" else ""}
+                            $nameMapper
                             exclude("skip.*".toRegex())
                             excludeDir("drafts".toRegex())
                         }
@@ -179,6 +181,32 @@ class SourceDslFunctionalTest : GradleFunctionalTest() {
         assertTrue(output.resolve("Menu.kt").exists())
         assertFalse(output.resolve("nav/Home.kt").exists())
         assertFalse(output.resolve("nav/Logo.kt").exists())
+    }
+
+    @Test
+    fun `deleting an icon and its mapped name deletes its persistent output on a full rebuild`() {
+        writeSvg("icons", "home.svg", svg)
+        writeSvg("icons", "logo.svg", svg)
+        val source = """source { directory(layout.projectDirectory.dir("icons")) }"""
+        configure(
+            inputs = source,
+            persistent = true,
+            nameMapper = """mapIconNameTo { mapOf("home" to "House", "logo" to "Brand").getValue(it) }""",
+        )
+        runGradle(task)
+        val output = generatedSrcDir(pkg)
+        assertTrue(output.resolve("House.kt").exists())
+        assertTrue(output.resolve("Brand.kt").exists())
+
+        projectDir.resolve("icons/logo.svg").delete()
+        configure(
+            inputs = source,
+            persistent = true,
+            nameMapper = """mapIconNameTo { mapOf("home" to "House").getValue(it) }""",
+        )
+        runGradle(task, "--rerun-tasks")
+        assertTrue(output.resolve("House.kt").exists())
+        assertFalse(output.resolve("Brand.kt").exists())
     }
 
     private fun assertRemovedRootIsCleaned(persistent: Boolean) {

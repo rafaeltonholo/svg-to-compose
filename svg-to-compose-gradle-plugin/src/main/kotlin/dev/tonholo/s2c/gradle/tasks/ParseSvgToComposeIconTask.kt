@@ -261,8 +261,9 @@ internal abstract class ParseSvgToComposeIconTask @Inject constructor(
     }
 
     /**
-     * Deletes persistent outputs whose source directory was removed from the processor that generated them, or
-     * that the same icon now generates at another path, such as after a nested source directory is added.
+     * Deletes persistent outputs whose icon was deleted, whose source directory was removed from the processor
+     * that generated them, or that the same icon now generates at another path, such as after a nested source
+     * directory is added.
      *
      * Gradle only cleans [sourceDirectory] before a full rebuild, not persistent outputs. This runs before any
      * processor generates files, because another processor may now read the same directory or write the same
@@ -274,7 +275,9 @@ internal abstract class ParseSvgToComposeIconTask @Inject constructor(
             .associateBy { it.name }
         registry.allEntries().forEach { (origin, output) ->
             val configuration = persistentConfigurations[registry.getProcessor(origin)] ?: return@forEach
+            // A deleted icon may no longer be in the icon name mapper, so its output is found through the registry.
             val source = configuration.sourceConfiguration.get().localDirectoryPaths.sourceFile(origin.toPath())
+                ?.takeIf { fileManager.exists(it.path) }
             val currentOutput = source?.let { buildOutputFile(configuration, it.path, it.root) }
             if (currentOutput?.toFile()?.absoluteFile != File(output).absoluteFile) {
                 logger.output("$origin no longer generates $output. Deleting the generated file.")
