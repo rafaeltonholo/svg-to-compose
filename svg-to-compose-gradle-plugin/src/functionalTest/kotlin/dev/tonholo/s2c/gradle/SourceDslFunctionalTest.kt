@@ -24,6 +24,7 @@ class SourceDslFunctionalTest : GradleFunctionalTest() {
         destination: String = pkg,
         persistent: Boolean = false,
         nameMapper: String = "",
+        exclude: String = "skip.*",
     ) {
         projectDir.resolve("build.gradle.kts").writeText(
             """
@@ -45,7 +46,7 @@ class SourceDslFunctionalTest : GradleFunctionalTest() {
                             noPreview()
                             ${if (persistent) "persist()" else ""}
                             $nameMapper
-                            exclude("skip.*".toRegex())
+                            exclude("$exclude".toRegex())
                             excludeDir("drafts".toRegex())
                         }
                     }
@@ -207,6 +208,30 @@ class SourceDslFunctionalTest : GradleFunctionalTest() {
         runGradle(task, "--rerun-tasks")
         assertTrue(output.resolve("House.kt").exists())
         assertFalse(output.resolve("Brand.kt").exists())
+    }
+
+    @Test
+    fun `excluding an icon and its mapped name keeps its persistent output on a full rebuild`() {
+        writeSvg("icons", "home.svg", svg)
+        writeSvg("icons", "logo.svg", svg)
+        val source = """source { directory(layout.projectDirectory.dir("icons")) }"""
+        configure(
+            inputs = source,
+            persistent = true,
+            nameMapper = """mapIconNameTo { mapOf("home" to "House", "logo" to "Brand").getValue(it) }""",
+        )
+        runGradle(task)
+
+        configure(
+            inputs = source,
+            persistent = true,
+            nameMapper = """mapIconNameTo { mapOf("home" to "House").getValue(it) }""",
+            exclude = "logo.*",
+        )
+        runGradle(task, "--rerun-tasks")
+        val output = generatedSrcDir(pkg)
+        assertTrue(output.resolve("House.kt").exists())
+        assertTrue(output.resolve("Brand.kt").exists())
     }
 
     private fun assertRemovedRootIsCleaned(persistent: Boolean) {

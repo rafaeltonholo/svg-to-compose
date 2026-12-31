@@ -267,7 +267,7 @@ internal abstract class ParseSvgToComposeIconTask @Inject constructor(
      *
      * Gradle only cleans [sourceDirectory] before a full rebuild, not persistent outputs. This runs before any
      * processor generates files, because another processor may now read the same directory or write the same
-     * path. Outputs of processors that no longer exist are kept.
+     * path. Outputs of processors that no longer exist, and of icons that are now excluded, are kept.
      */
     private fun deleteStalePersistentOutputs() {
         val persistentConfigurations = activeConfigurations
@@ -278,6 +278,7 @@ internal abstract class ParseSvgToComposeIconTask @Inject constructor(
             // A deleted icon may no longer be in the icon name mapper, so its output is found through the registry.
             val source = configuration.sourceConfiguration.get().localDirectoryPaths.sourceFile(origin.toPath())
                 ?.takeIf { fileManager.exists(it.path) }
+            if (source?.isEligible(configuration) == false) return@forEach
             val currentOutput = source?.let { buildOutputFile(configuration, it.path, it.root) }
             if (currentOutput?.toFile()?.absoluteFile != File(output).absoluteFile) {
                 logger.output("$origin no longer generates $output. Deleting the generated file.")
@@ -563,6 +564,17 @@ private fun List<Path>.ownerOf(path: Path): Path? = asSequence()
 private fun List<Path>.sourceFile(path: Path): SourceFile? =
     ownerOf(path)?.let { SourceFile(path, it) }
 
+private fun SourceFile.isEligible(configuration: ProcessorConfiguration): Boolean {
+    val iconConfiguration = configuration.iconConfiguration.get()
+    return path.isEligibleForProcessing(
+        root = root,
+        recursive = configuration.recursive.get(),
+        maxDepth = configuration.maxDepth.orNull,
+        exclude = iconConfiguration.exclude.orNull,
+        excludeDir = iconConfiguration.excludeDir.orNull,
+    )
+}
+
 /**
  * Collects added/modified and removed paths from [inputChanges], applying the
  * same eligibility rules as the full scan in [FileManager.findFilesToProcess]:
@@ -576,35 +588,22 @@ private fun collectIncrementalChanges(
     configuration: ProcessorConfiguration,
     inputChanges: InputChanges,
 ): Pair<MutableList<SourceFile>, MutableList<SourceFile>> {
-    val iconConfiguration = configuration.iconConfiguration.get()
-    val exclude = iconConfiguration.exclude.orNull
-    val excludeDir = iconConfiguration.excludeDir.orNull
     val source = configuration.sourceConfiguration.get()
     val roots = source.localDirectoryPaths
-    val recursive = configuration.recursive.get()
-    val maxDepth = configuration.maxDepth.orNull
     val added = mutableListOf<SourceFile>()
     val removed = mutableListOf<SourceFile>()
     inputChanges.getFileChanges(source.directoryFiles).forEach { change ->
         if (change.fileType == FileType.DIRECTORY) return@forEach
         val file = roots.sourceFile(change.file.toOkioPath()) ?: return@forEach
-        val (path, root) = file
         when (change.changeType) {
             ChangeType.ADDED, ChangeType.MODIFIED -> {
-                val isEligible = path.isEligibleForProcessing(
-                    root = root,
-                    recursive = recursive,
-                    maxDepth = maxDepth,
-                    exclude = exclude,
-                    excludeDir = excludeDir,
-                )
-                if (isEligible) {
+                if (file.isEligible(configuration)) {
                     added.add(file)
                 }
             }
 
             ChangeType.REMOVED -> {
-                if (path.hasVectorFileExtension(ignoreCase = true)) {
+                if (file.path.hasVectorFileExtension(ignoreCase = true)) {
                     removed.add(file)
                 }
             }
