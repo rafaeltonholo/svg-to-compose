@@ -3,26 +3,22 @@ package dev.tonholo.s2c.gradle.dsl
 import dev.tonholo.s2c.AppDefaults
 import dev.tonholo.s2c.gradle.dsl.parser.IconParserConfiguration
 import dev.tonholo.s2c.gradle.dsl.source.SourceConfiguration
+import dev.tonholo.s2c.gradle.internal.Configuration
 import dev.tonholo.s2c.gradle.internal.parser.IconParserConfigurationImpl
 import dev.tonholo.s2c.gradle.internal.provider.setIfNotPresent
+import dev.tonholo.s2c.gradle.internal.source.SourceConfigurationImpl
 import org.gradle.api.Action
 import org.gradle.api.file.Directory
-import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.model.ObjectFactory
 import org.gradle.api.provider.Property
 import org.gradle.api.tasks.Input
-import org.gradle.api.tasks.InputDirectory
 import org.gradle.api.tasks.Internal
 import org.gradle.api.tasks.Nested
-import org.gradle.api.tasks.PathSensitive
-import org.gradle.api.tasks.PathSensitivity
 import org.gradle.kotlin.dsl.property
-import org.gradle.work.Incremental
 import javax.inject.Inject
 
-abstract class ProcessorConfiguration @Inject constructor(
-    objectFactory: ObjectFactory,
-) : SourceConfiguration {
+abstract class ProcessorConfiguration @Inject constructor(objectFactory: ObjectFactory) :
+    Configuration {
     // Gradle does not inherit annotations from interfaces. These overrides exist solely
     // to attach @Internal so Gradle doesn't treat Named/Configuration properties as task inputs.
     @get:Internal
@@ -39,10 +35,10 @@ abstract class ProcessorConfiguration @Inject constructor(
     override val visibleName: String
         get() = super.visibleName
 
-    @get:Incremental
-    @get:InputDirectory
-    @get:PathSensitive(PathSensitivity.RELATIVE)
-    internal val origin: DirectoryProperty = objectFactory.directoryProperty()
+    @get:Nested
+    internal val sourceConfiguration: Property<SourceConfigurationImpl> = objectFactory
+        .property<SourceConfigurationImpl>()
+        .convention(SourceConfigurationImpl(objectFactory = objectFactory, parentName = parentName))
 
     @get:Input
     internal val destinationPackage: Property<String> = objectFactory.property()
@@ -68,52 +64,72 @@ abstract class ProcessorConfiguration @Inject constructor(
             ),
         )
 
-    override fun from(origin: Directory) {
-        this.origin.set(origin)
+    // Gradle assigns the processor name after construction, before DSL actions and merging.
+    private fun sources(): SourceConfigurationImpl =
+        sourceConfiguration.get().also { it.parentName = fullName }
+
+    /** Adds local or remote inputs to this processor. */
+    fun source(configure: Action<SourceConfiguration>) {
+        configure.execute(sources())
     }
 
-    override fun destinationPackage(fullPackage: String) {
+    /**
+     * Sets the icons origin directory for the vectors, replacing the one set by an earlier call.
+     * @param origin The icons origin directory.
+     */
+    @Deprecated(
+        message = "Use source { directory() } instead.",
+        replaceWith = ReplaceWith("source { directory(origin) }"),
+    )
+    fun from(origin: Directory) {
+        sources().replaceOrigin(origin)
+    }
+
+    /**
+     * Sets the destination package for the generated `ImageVector`s.
+     * @param fullPackage The full package name.
+     */
+    fun destinationPackage(fullPackage: String) {
         destinationPackage.set(fullPackage)
     }
 
-    override fun recursive() {
+    /**
+     * Enables recursive scanning of the source directory.
+     */
+    fun recursive() {
         recursive.set(true)
     }
 
-    override fun maxDepth(depth: Int) {
+    /**
+     * Sets the maximum depth for recursive scanning.
+     * @param depth The maximum depth.
+     */
+    fun maxDepth(depth: Int) {
         maxDepth.set(depth)
     }
 
-    override fun optimize(enabled: Boolean) {
+    /**
+     * Enables or disables optimization of the generated `ImageVector`s.
+     *
+     * @param enabled True to enable optimization, false to disable.
+     * default: `true`
+     */
+    fun optimize(enabled: Boolean = true) {
         optimize.set(enabled)
     }
 
-    override fun icons(configure: Action<IconParserConfiguration>) {
+    /**
+     * Configures the icon parser.
+     * @param configure The configuration action.
+     */
+    fun icons(configure: Action<IconParserConfiguration>) {
         configure.execute(iconConfiguration.get())
     }
 
     override fun validate(): List<String> {
         val errors = mutableListOf<String>()
-        val iconErrors = iconConfiguration.get().validate()
-        if (iconErrors.isNotEmpty()) {
-            errors.addAll(iconErrors)
-        }
-
-        origin
-            .orNull
-            ?.asFile
-            ?.let { origin ->
-                if (origin.exists().not()) {
-                    errors.add("${configurationName()}: The specified icons origin should exist.")
-                }
-
-                if (origin.isDirectory.not()) {
-                    errors.add("${configurationName()}: The specified icons origin path should be a directory.")
-                }
-            }
-            ?: errors.add(
-                "${configurationName()}: The icons origin cannot be null. Have you missed calling from(\"origin\")?",
-            )
+        errors.addAll(iconConfiguration.get().validate())
+        errors.addAll(sources().validate())
 
         if (destinationPackage.orNull.isNullOrBlank()) {
             errors.add("${configurationName()}: Destination package cannot be empty.")
@@ -123,7 +139,7 @@ abstract class ProcessorConfiguration @Inject constructor(
     }
 
     fun merge(common: ProcessorConfiguration?) {
-        origin.setIfNotPresent(common?.origin)
+        sources().merge(common?.sourceConfiguration?.orNull)
         destinationPackage.setIfNotPresent(common?.destinationPackage)
         recursive.setIfNotPresent(common?.recursive, defaultValue = AppDefaults.RECURSIVE)
         maxDepth.setIfNotPresent(common?.maxDepth, defaultValue = AppDefaults.MAX_RECURSIVE_DEPTH)
@@ -141,7 +157,7 @@ abstract class ProcessorConfiguration @Inject constructor(
         appendLine("  maxDepth=${maxDepth.orNull}, ")
         appendLine("  recursive=${recursive.orNull}, ")
         appendLine("  destinationPackage=${destinationPackage.orNull}, ")
-        appendLine("  origin=${origin.orNull}, ")
+        appendLine("  sourceConfiguration=${sourceConfiguration.orNull}, ")
         append(")")
     }
 }

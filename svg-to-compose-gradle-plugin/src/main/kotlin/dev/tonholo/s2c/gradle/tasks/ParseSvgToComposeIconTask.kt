@@ -30,6 +30,7 @@ import org.gradle.api.DefaultTask
 import org.gradle.api.NamedDomainObjectContainer
 import org.gradle.api.Project
 import org.gradle.api.file.DirectoryProperty
+import org.gradle.api.file.FileType
 import org.gradle.api.file.ProjectLayout
 import org.gradle.api.logging.LogLevel
 import org.gradle.api.logging.Logging
@@ -95,6 +96,19 @@ internal abstract class ParseSvgToComposeIconTask @Inject constructor(
     @get:Input
     internal val configurationNames: List<String>
         get() = configurations.map { it.name }.sorted()
+
+    /**
+     * Tracks which directories each processor reads, so that adding or removing one runs a full rebuild.
+     * An incremental build cannot map a removed file to its output once its directory is gone.
+     * Paths are relative to the project to keep the build cache relocatable.
+     */
+    @get:Input
+    internal val sourceRoots: Map<String, List<String>>
+        get() = activeConfigurations.associate { configuration ->
+            configuration.name to configuration.sourceConfiguration.get().directories.get()
+                .map { it.asFile.relativeToOrSelf(projectLayout.projectDirectory.asFile).invariantSeparatorsPath }
+                .sorted()
+        }
 
     @get:Input
     internal abstract val maxParallelExecutions: Property<Int>
@@ -175,6 +189,7 @@ internal abstract class ParseSvgToComposeIconTask @Inject constructor(
         SvgToComposeContextProvider.initializeWith(config = GradleS2cConfig(logger = Logging.getLogger(javaClass)))
         try {
             logger.setLogLevel(if (silent) LogLevel.QUIET else logLevel.get())
+            activeConfigurations.forEach(::checkOutputCollisions)
             val errors = mutableMapOf<Path, Throwable>()
             processConfigurationsAndSaveRegistry(
                 inputChanges = inputChanges,
@@ -197,6 +212,28 @@ internal abstract class ParseSvgToComposeIconTask @Inject constructor(
     }
 
     /**
+     * Fails when icons from different source directories of [configuration] generate the same file.
+     *
+     * Scans every source directory, even in incremental builds, because a changed icon can collide with
+     * an unchanged one.
+     */
+    private fun checkOutputCollisions(configuration: ProcessorConfiguration) {
+        if (configuration.sourceConfiguration.get().localDirectoryPaths.size < 2) return
+        val collisions = findAllFiles(configuration, fileManager)
+            .groupBy { (path, root) -> buildOutputFile(configuration, path, root) }
+            .filterValues { files -> files.distinctBy { it.root }.size > 1 }
+        if (collisions.isNotEmpty()) {
+            throw ExitProgramException(
+                errorCode = ErrorCode.GradlePluginError,
+                collisions.entries.joinToString(
+                    separator = "\n",
+                    prefix = "Multiple sources in processor '${configuration.name}' generate the same file:\n",
+                ) { (output, files) -> "\t- $output: ${files.joinToString { it.path.toString() }}" },
+            )
+        }
+    }
+
+    /**
      * Processes every active configuration, saving the persistent output registry even when processing fails.
      */
     private fun processConfigurationsAndSaveRegistry(
@@ -204,14 +241,15 @@ internal abstract class ParseSvgToComposeIconTask @Inject constructor(
         errors: MutableMap<Path, Throwable>,
         bridgeToken: String,
     ) {
-        val outputFiles = mutableMapOf<Path, Path>()
+        val outputFiles = mutableMapOf<String, MutableMap<Path, Path>>()
         try {
+            if (!inputChanges.isIncremental) deleteStalePersistentOutputs()
             activeConfigurations.forEach { configuration ->
                 processConfiguration(
                     configuration = configuration,
                     inputChanges = inputChanges,
                     errors = errors,
-                    outputFiles = outputFiles,
+                    outputFiles = outputFiles.getOrPut(configuration.name) { mutableMapOf() },
                     bridgeToken = bridgeToken,
                 )
             }
@@ -219,6 +257,34 @@ internal abstract class ParseSvgToComposeIconTask @Inject constructor(
             projectLayout.buildDirectory.dir(WORKER_RESULTS_FOLDER).get().asFile.deleteRecursively()
             updatePersistentOutputRegistry(activeConfigurations, outputFiles, registry)
             registry.save()
+        }
+    }
+
+    /**
+     * Deletes persistent outputs whose icon was deleted, whose source directory was removed from the processor
+     * that generated them, or that the same icon now generates at another path, such as after a nested source
+     * directory is added.
+     *
+     * Gradle only cleans [sourceDirectory] before a full rebuild, not persistent outputs. This runs before any
+     * processor generates files, because another processor may now read the same directory or write the same
+     * path. Outputs of processors that no longer exist, and of icons that are now excluded, are kept.
+     */
+    private fun deleteStalePersistentOutputs() {
+        val persistentConfigurations = activeConfigurations
+            .filter { it.iconConfiguration.get().isCodeGenerationPersistent.orNull == true }
+            .associateBy { it.name }
+        registry.allEntries().forEach { (origin, output) ->
+            val configuration = persistentConfigurations[registry.getProcessor(origin)] ?: return@forEach
+            // A deleted icon may no longer be in the icon name mapper, so its output is found through the registry.
+            val source = configuration.sourceConfiguration.get().localDirectoryPaths.sourceFile(origin.toPath())
+                ?.takeIf { fileManager.exists(it.path) }
+            if (source?.isEligible(configuration) == false) return@forEach
+            val currentOutput = source?.let { buildOutputFile(configuration, it.path, it.root) }
+            if (currentOutput?.toFile()?.absoluteFile != File(output).absoluteFile) {
+                logger.output("$origin no longer generates $output. Deleting the generated file.")
+                fileManager.delete(output.toPath())
+                registry.remove(origin)
+            }
         }
     }
 
@@ -231,7 +297,6 @@ internal abstract class ParseSvgToComposeIconTask @Inject constructor(
     ) {
         val iconConfiguration = configuration.iconConfiguration.get()
         val isPersistent = iconConfiguration.isCodeGenerationPersistent.orNull == true
-        val parent = configuration.origin.get().asFile.toOkioPath()
         val recursive = configuration.recursive.get()
 
         val (filesToProcess, filesToRemove) = resolveFileChanges(
@@ -243,25 +308,22 @@ internal abstract class ParseSvgToComposeIconTask @Inject constructor(
         // Handle removed files. Delete corresponding outputs for both persistent and non-persistent modes.
         // Gradle's @OutputDirectory only handles full directory cleanup on non-incremental builds;
         // individual stale outputs must be removed explicitly during incremental builds.
-        filesToRemove.forEach { removedPath ->
+        // An output that another source still generates is kept, such as when an excluded icon is removed.
+        val currentOutputs by lazy {
+            findAllFiles(configuration, fileManager)
+                .mapTo(mutableSetOf()) { (path, root) -> buildOutputFile(configuration, path, root) }
+        }
+        filesToRemove.forEach { (removedPath, parent) ->
             if (isPersistent) {
-                val outputPath = registry.getOutput(removedPath.toString()) ?: return@forEach
-                logger.output("Deleted origin file detected. Deleting generated file $outputPath.")
-                fileManager.delete(outputPath.toPath())
+                val outputPath = registry.getOutput(removedPath.toString())?.toPath() ?: return@forEach
+                if (outputPath !in currentOutputs) {
+                    logger.output("Deleted origin file detected. Deleting generated file $outputPath.")
+                    fileManager.delete(outputPath)
+                }
                 registry.remove(removedPath.toString())
             } else {
-                val parent = configuration.origin.get().asFile.toOkioPath()
-                val outputDir = buildOutput(
-                    configuration = configuration,
-                    recursive = configuration.recursive.get(),
-                    path = removedPath,
-                    parent = parent,
-                )
-                val baseName = removedPath.name.substringBeforeLast('.')
-                val iconConfig = configuration.iconConfiguration.get()
-                val mappedName = iconConfig.mapIconNameTo.orNull?.invoke(baseName) ?: baseName
-                val outputFile = outputDir / "${mappedName.pascalCase()}.kt"
-                if (fileManager.exists(outputFile)) {
+                val outputFile = buildOutputFile(configuration, removedPath, parent)
+                if (outputFile !in currentOutputs && fileManager.exists(outputFile)) {
                     logger.output("Deleted origin file detected. Deleting generated file $outputFile.")
                     fileManager.delete(outputFile)
                 }
@@ -273,13 +335,12 @@ internal abstract class ParseSvgToComposeIconTask @Inject constructor(
             return
         }
 
-        logger.info("Files eligible for processing: ${filesToProcess.map { it.name }}")
+        logger.info("Files eligible for processing: ${filesToProcess.map { it.path.name }}")
         logger.debug("Processing ${filesToProcess.size} files")
         processFiles(
             filesToProcess,
             configuration,
             recursive,
-            parent,
             iconConfiguration,
             errors,
             outputFiles,
@@ -292,7 +353,7 @@ internal abstract class ParseSvgToComposeIconTask @Inject constructor(
         configuration: ProcessorConfiguration,
         inputChanges: InputChanges,
         isPersistent: Boolean,
-    ): Pair<List<Path>, List<Path>> {
+    ): Pair<List<SourceFile>, List<SourceFile>> {
         if (!inputChanges.isIncremental) {
             logger.info("Non-incremental build for configuration '${configuration.name}'")
             val allFiles = findAllFiles(configuration, fileManager)
@@ -310,33 +371,27 @@ internal abstract class ParseSvgToComposeIconTask @Inject constructor(
         if (isPersistent) {
             added.addAll(findMissingPersistentOutputs(configuration, registry, fileManager))
         }
-        return added.distinct() to removed
+        return added.distinct() to removed.distinct()
     }
 
     private fun updatePersistentOutputRegistry(
         activeConfigurations: List<ProcessorConfiguration>,
-        outputFiles: Map<Path, Path>,
+        outputFiles: Map<String, Map<Path, Path>>,
         registry: PersistentOutputRegistry,
     ) {
-        outputFiles.forEach { (origin, output) ->
-            val configForOrigin = activeConfigurations.firstOrNull { config ->
-                val configOrigin = config.origin.get().asFile.toOkioPath()
-                origin.toString().startsWith("$configOrigin/") ||
-                    origin == configOrigin
+        activeConfigurations
+            .filter { it.iconConfiguration.orNull?.isCodeGenerationPersistent?.orNull == true }
+            .forEach { configuration ->
+                outputFiles[configuration.name].orEmpty().forEach { (origin, output) ->
+                    registry.register(origin.toString(), output.toString(), configuration.name)
+                }
             }
-            val isPersistent = configForOrigin?.iconConfiguration?.orNull
-                ?.isCodeGenerationPersistent?.orNull == true
-            if (isPersistent) {
-                registry.register(origin.toString(), output.toString())
-            }
-        }
     }
 
     private fun processFiles(
-        filesToProcess: List<Path>,
+        filesToProcess: List<SourceFile>,
         configuration: ProcessorConfiguration,
         recursive: Boolean,
-        parent: Path,
         iconConfiguration: IconParserConfigurationImpl,
         errors: MutableMap<Path, Throwable>,
         outputFiles: MutableMap<Path, Path>,
@@ -360,16 +415,16 @@ internal abstract class ParseSvgToComposeIconTask @Inject constructor(
             .chunked(chunkSize)
             .forEachIndexed { chunkIndex, chunk ->
                 queue = workerExecutor.noIsolation()
-                chunk.forEachIndexed { index, path ->
+                chunk.forEachIndexed { index, (path, parent) ->
                     val globalIndex = chunkIndex * chunkSize + index
-                    val output = buildOutput(configuration, recursive, path, parent)
+                    val outputFile = buildOutputFile(configuration, path, parent)
                     val destinationPackage = buildDestinationPackage(configuration, recursive, path, parent)
                     val resultFile = File(resultsDir, "result-$globalIndex.properties")
                     // Pre-compute file output to avoid passing non-serializable icon name mapper to workers
                     queue.submit(
                         path,
                         iconConfiguration,
-                        output,
+                        outputFile,
                         destinationPackage,
                         configuration,
                         resultFile,
@@ -395,18 +450,15 @@ internal abstract class ParseSvgToComposeIconTask @Inject constructor(
     private fun WorkQueue.submit(
         path: Path,
         iconConfiguration: IconParserConfigurationImpl,
-        output: Path,
+        outputFile: Path,
         destinationPackage: String,
         configuration: ProcessorConfiguration,
         resultFile: File,
         bridgeToken: String,
     ) {
-        val baseName = path.name.substringBeforeLast('.')
-        val mappedName = iconConfiguration.mapIconNameTo.orNull?.invoke(baseName) ?: baseName
-        val finalFile = (output / "${mappedName.pascalCase()}.kt").toFile()
         submit(IconParsingWorkAction::class.java) {
             inputFilePath.set(path.toFile().absolutePath)
-            outputDirPath.set(finalFile.absolutePath)
+            outputDirPath.set(outputFile.toFile().absolutePath)
             this.destinationPackage.set(destinationPackage)
             this.recursive.set(false) // recursive handled at plugin level
             maxDepth.set(configuration.maxDepth.get())
@@ -427,20 +479,21 @@ internal abstract class ParseSvgToComposeIconTask @Inject constructor(
         }
     }
 
-    private fun buildOutput(
+    private fun buildOutputFile(
         configuration: ProcessorConfiguration,
-        recursive: Boolean,
         path: Path,
         parent: Path,
-    ): Path = requireNotNull(outputDirectories[configuration.name])
-        .toOkioPath()
-        .let { output ->
-            if (recursive && path.parent != parent) {
-                (output / path.relativeTo(parent)).parent
-            } else {
-                null
-            } ?: output
-        }
+    ): Path {
+        val output = requireNotNull(outputDirectories[configuration.name]).toOkioPath()
+        val outputDir = if (configuration.recursive.get() && path.parent != parent) {
+            (output / path.relativeTo(parent)).parent
+        } else {
+            null
+        } ?: output
+        val baseName = path.name.substringBeforeLast('.')
+        val mappedName = configuration.iconConfiguration.get().mapIconNameTo.orNull?.invoke(baseName) ?: baseName
+        return outputDir / "${mappedName.pascalCase()}.kt"
+    }
 
     private fun buildDestinationPackage(
         configuration: ProcessorConfiguration,
@@ -462,30 +515,33 @@ internal abstract class ParseSvgToComposeIconTask @Inject constructor(
     private fun findAllFiles(
         configuration: ProcessorConfiguration,
         fileManager: FileManager,
-    ): List<Path> {
+    ): List<SourceFile> {
         val iconConfiguration = configuration.iconConfiguration.get()
-        return fileManager.findFilesToProcess(
-            from = configuration.origin.get().asFile.toOkioPath(),
-            recursive = configuration.recursive.get(),
-            maxDepth = configuration.maxDepth.orNull,
-            exclude = iconConfiguration.exclude.orNull,
-            excludeDir = iconConfiguration.excludeDir.orNull,
-        )
+        val roots = configuration.sourceConfiguration.get().localDirectoryPaths
+        return roots.flatMap { root ->
+            fileManager.findFilesToProcess(
+                from = root,
+                recursive = configuration.recursive.get(),
+                maxDepth = configuration.maxDepth.orNull,
+                exclude = iconConfiguration.exclude.orNull,
+                excludeDir = iconConfiguration.excludeDir.orNull,
+            ).filter { roots.ownerOf(it) == root }.map { SourceFile(it, root) }
+        }
     }
 
     private fun findMissingPersistentOutputs(
         configuration: ProcessorConfiguration,
         registry: PersistentOutputRegistry,
         fileManager: FileManager,
-    ): List<Path> {
-        val configOrigin = configuration.origin.get().asFile.toOkioPath()
+    ): List<SourceFile> {
+        val roots = configuration.sourceConfiguration.get().localDirectoryPaths
         return registry.allEntries()
             .filter { (origin, output) ->
-                origin.startsWith("$configOrigin/") &&
-                    fileManager.exists(origin.toPath()) &&
+                fileManager.exists(origin.toPath()) &&
                     !fileManager.exists(output.toPath())
             }
-            .map { (origin, _) -> origin.toPath() }
+            .mapNotNull { (origin, _) -> roots.sourceFile(origin.toPath()) }
+            .filter { it.isEligible(configuration) }
     }
 
     /**
@@ -497,15 +553,34 @@ internal abstract class ParseSvgToComposeIconTask @Inject constructor(
         configuration: ProcessorConfiguration,
         registry: PersistentOutputRegistry,
         fileManager: FileManager,
-    ): List<Path> {
-        val configOrigin = configuration.origin.get().asFile.toOkioPath()
+    ): List<SourceFile> {
+        val roots = configuration.sourceConfiguration.get().localDirectoryPaths
         return registry.allEntries()
             .filter { (origin, _) ->
-                origin.startsWith("$configOrigin/") &&
-                    !fileManager.exists(origin.toPath())
+                !fileManager.exists(origin.toPath())
             }
-            .map { (origin, _) -> origin.toPath() }
+            .mapNotNull { (origin, _) -> roots.sourceFile(origin.toPath()) }
     }
+}
+
+private data class SourceFile(val path: Path, val root: Path)
+
+private fun List<Path>.ownerOf(path: Path): Path? = asSequence()
+    .filter { path.toNioPath().startsWith(it.toNioPath()) }
+    .maxByOrNull { it.segments.size }
+
+private fun List<Path>.sourceFile(path: Path): SourceFile? =
+    ownerOf(path)?.let { SourceFile(path, it) }
+
+private fun SourceFile.isEligible(configuration: ProcessorConfiguration): Boolean {
+    val iconConfiguration = configuration.iconConfiguration.get()
+    return path.isEligibleForProcessing(
+        root = root,
+        recursive = configuration.recursive.get(),
+        maxDepth = configuration.maxDepth.orNull,
+        exclude = iconConfiguration.exclude.orNull,
+        excludeDir = iconConfiguration.excludeDir.orNull,
+    )
 }
 
 /**
@@ -520,34 +595,24 @@ internal abstract class ParseSvgToComposeIconTask @Inject constructor(
 private fun collectIncrementalChanges(
     configuration: ProcessorConfiguration,
     inputChanges: InputChanges,
-): Pair<MutableList<Path>, MutableList<Path>> {
-    val iconConfiguration = configuration.iconConfiguration.get()
-    val exclude = iconConfiguration.exclude.orNull
-    val excludeDir = iconConfiguration.excludeDir.orNull
-    val root = configuration.origin.get().asFile.toOkioPath()
-    val recursive = configuration.recursive.get()
-    val maxDepth = configuration.maxDepth.orNull
-    val added = mutableListOf<Path>()
-    val removed = mutableListOf<Path>()
-    inputChanges.getFileChanges(configuration.origin).forEach { change ->
-        val path = change.file.toOkioPath()
+): Pair<MutableList<SourceFile>, MutableList<SourceFile>> {
+    val source = configuration.sourceConfiguration.get()
+    val roots = source.localDirectoryPaths
+    val added = mutableListOf<SourceFile>()
+    val removed = mutableListOf<SourceFile>()
+    inputChanges.getFileChanges(source.directoryFiles).forEach { change ->
+        if (change.fileType == FileType.DIRECTORY) return@forEach
+        val file = roots.sourceFile(change.file.toOkioPath()) ?: return@forEach
         when (change.changeType) {
             ChangeType.ADDED, ChangeType.MODIFIED -> {
-                val isEligible = path.isEligibleForProcessing(
-                    root = root,
-                    recursive = recursive,
-                    maxDepth = maxDepth,
-                    exclude = exclude,
-                    excludeDir = excludeDir,
-                )
-                if (isEligible) {
-                    added.add(path)
+                if (file.isEligible(configuration)) {
+                    added.add(file)
                 }
             }
 
             ChangeType.REMOVED -> {
-                if (path.hasVectorFileExtension(ignoreCase = true)) {
-                    removed.add(path)
+                if (file.path.hasVectorFileExtension(ignoreCase = true)) {
+                    removed.add(file)
                 }
             }
         }
