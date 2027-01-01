@@ -308,15 +308,22 @@ internal abstract class ParseSvgToComposeIconTask @Inject constructor(
         // Handle removed files. Delete corresponding outputs for both persistent and non-persistent modes.
         // Gradle's @OutputDirectory only handles full directory cleanup on non-incremental builds;
         // individual stale outputs must be removed explicitly during incremental builds.
+        // An output that another source still generates is kept, such as when an excluded icon is removed.
+        val currentOutputs by lazy {
+            findAllFiles(configuration, fileManager)
+                .mapTo(mutableSetOf()) { (path, root) -> buildOutputFile(configuration, path, root) }
+        }
         filesToRemove.forEach { (removedPath, parent) ->
             if (isPersistent) {
-                val outputPath = registry.getOutput(removedPath.toString()) ?: return@forEach
-                logger.output("Deleted origin file detected. Deleting generated file $outputPath.")
-                fileManager.delete(outputPath.toPath())
+                val outputPath = registry.getOutput(removedPath.toString())?.toPath() ?: return@forEach
+                if (outputPath !in currentOutputs) {
+                    logger.output("Deleted origin file detected. Deleting generated file $outputPath.")
+                    fileManager.delete(outputPath)
+                }
                 registry.remove(removedPath.toString())
             } else {
                 val outputFile = buildOutputFile(configuration, removedPath, parent)
-                if (fileManager.exists(outputFile)) {
+                if (outputFile !in currentOutputs && fileManager.exists(outputFile)) {
                     logger.output("Deleted origin file detected. Deleting generated file $outputFile.")
                     fileManager.delete(outputFile)
                 }
@@ -534,6 +541,7 @@ internal abstract class ParseSvgToComposeIconTask @Inject constructor(
                     !fileManager.exists(output.toPath())
             }
             .mapNotNull { (origin, _) -> roots.sourceFile(origin.toPath()) }
+            .filter { it.isEligible(configuration) }
     }
 
     /**

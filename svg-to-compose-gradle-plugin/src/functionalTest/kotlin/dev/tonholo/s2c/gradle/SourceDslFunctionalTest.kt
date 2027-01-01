@@ -234,6 +234,64 @@ class SourceDslFunctionalTest : GradleFunctionalTest() {
         assertTrue(output.resolve("Brand.kt").exists())
     }
 
+    @Test
+    fun `deleted persistent output of an excluded icon does not fail an incremental build`() {
+        writeSvg("icons", "home.svg", svg)
+        writeSvg("icons", "logo.svg", svg)
+        val source = """source { directory(layout.projectDirectory.dir("icons")) }"""
+        configure(
+            inputs = source,
+            persistent = true,
+            nameMapper = """mapIconNameTo { mapOf("home" to "House", "logo" to "Brand").getValue(it) }""",
+        )
+        runGradle(task)
+        configure(
+            inputs = source,
+            persistent = true,
+            nameMapper = """mapIconNameTo { mapOf("home" to "House").getValue(it) }""",
+            exclude = "logo.*",
+        )
+        runGradle(task)
+        val output = generatedSrcDir(pkg)
+        val original = output.resolve("House.kt").readText()
+        assertTrue(output.resolve("Brand.kt").delete())
+
+        writeSvg("icons", "home.svg", svg.replace("black", "red"))
+        val result = runGradle(task, info = true)
+        assertFalse("Non-incremental build for configuration" in result.output)
+        assertNotEquals(original, output.resolve("House.kt").readText())
+        assertFalse(output.resolve("Brand.kt").exists())
+    }
+
+    @Test
+    fun `removing an ignored icon keeps the output of the same icon in another root`() {
+        assertIgnoredRemovalKeepsOutput(persistent = false)
+    }
+
+    @Test
+    fun `removing an ignored icon keeps the persistent output of the same icon in another root`() {
+        assertIgnoredRemovalKeepsOutput(persistent = true)
+    }
+
+    private fun assertIgnoredRemovalKeepsOutput(persistent: Boolean) {
+        writeSvg("first", "home.svg", svg)
+        writeSvg("second", "logo.svg", svg)
+        val first = """directory(layout.projectDirectory.dir("first"))"""
+        val second = """directory(layout.projectDirectory.dir("second"))"""
+        val mapper = """mapIconNameTo { "Home" }"""
+        configure("source { $first; $second }", persistent = persistent, nameMapper = mapper, exclude = "logo.*")
+        runGradle(task)
+        configure("source { $first; $second }", persistent = persistent, nameMapper = mapper, exclude = "home.*")
+        runGradle(task)
+        val output = (if (persistent) generatedSrcDir(pkg) else generatedBuildDir(pkg)).resolve("Home.kt")
+        assertTrue(output.exists())
+
+        assertTrue(projectDir.resolve("first/home.svg").delete())
+        val result = runGradle(task, info = true)
+        assertFalse("Non-incremental build for configuration" in result.output)
+        assertTrue(output.exists())
+    }
+
     private fun assertRemovedRootIsCleaned(persistent: Boolean) {
         writeSvg("first", "home.svg", svg)
         writeSvg("second", "logo.svg", svg)
